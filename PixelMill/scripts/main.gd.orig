@@ -1,0 +1,1779 @@
+extends Node2D
+# Android-friendly interactive vertical slice: eight connected sectors.
+const W := 960.0
+const H := 540.0
+const FLOOR := 334.0
+# Alpha 2.4: shared control grid for both drawing and touch hit testing.
+# Keep all button center coordinates together to prevent visual/input drift.
+const PAD_CENTER := Vector2(141, 470)
+const PAD_LEFT := Vector2(91, 470)
+const PAD_RIGHT := Vector2(191, 470)
+const QUICK_HP := Vector2(275, 491)
+const QUICK_REPAIR := Vector2(340, 491)
+const QUICK_PARRY := Vector2(405, 491)
+const SKILL_SHIELD := Vector2(515, 407)
+const SKILL_DASH := Vector2(590, 407)
+const SKILL_PULSE := Vector2(665, 407)
+const SKILL_MINE := Vector2(740, 407)
+const ACTION_JUMP := Vector2(830, 382)
+const ACTION_ATTACK := Vector2(884, 483)
+
+func hit_control(p: Vector2, center: Vector2, radius: float) -> bool:
+    return p.distance_squared_to(center) <= radius * radius
+
+const Backdrops = preload("res://scripts/cinematic_backdrops.gd")
+const NAMES := Backdrops.TITLES
+const SurvivorStory = preload("res://scripts/survivor_story.gd")
+const CombatVisuals = preload("res://scripts/combat_visuals.gd")
+var enemy_combat_atlas: Texture2D = preload("res://art/enemy_combat_simple.png")
+var survivor_poses: Texture2D = preload("res://art/survivor_combat_refined.png")
+var survivor_portraits: Texture2D = preload("res://art/survivor_portraits.png")
+var cutscene_boss := -1
+var cutscene_step := 0
+var cutscene_elapsed := 0.0
+var cutscene_finished := false
+const CUTSCENE_STEP_TIME := 5.5
+const MODULE_NAMES := ["КИБЕР-РУКА", "КИБЕР-ГЛАЗА", "КИБЕР-НОГИ", "КИБЕР-СПИНА", "КИБЕР-ШЕЯ"]
+const NEW_ROBOT_NAMES := ["Паук", "Жук", "Дрон", "Гуманоид", "Змея", "Скат", "Робот-собака", "Штормовой дрон", "Осадный жук", "Богомол"]
+const BOSS_MODEL_IDS := [0, 6, 7, 8, 9]
+var menu_art: Texture2D = preload("res://art/pixel_menu_reflection.png")
+# Alpha 2.1: separated 2021 industrial sci-fi UI artwork, wired to game controls.
+var ui_sprites := {
+    "joystick": preload("res://art/ui2021/joystick.png"),
+    "dash": preload("res://art/ui2021/dash.png"),
+    "skill": preload("res://art/ui2021/skill.png"),
+    "jump": preload("res://art/ui2021/jump.png"),
+    "attack": preload("res://art/ui2021/attack.png"),
+    "shield": preload("res://art/ui2021/shield.png"),
+    "pulse": preload("res://art/ui2021/pulse.png"),
+    "mine": preload("res://art/ui2021/mine.png"),
+    "repair": preload("res://art/ui2021/repair.png"),
+    "energy": preload("res://art/ui2021/energy.png"),
+    "item": preload("res://art/ui2021/item.png"),
+    "map": preload("res://art/ui2021/map.png"),
+    "settings": preload("res://art/ui2021/settings.png"),
+    "inventory": preload("res://art/ui2021/inventory.png"),
+    "quest": preload("res://art/ui2021/quest.png")
+}
+var mode := "menu"
+var room := 0
+var hero := Vector2(110, FLOOR)
+var vel := Vector2.ZERO
+var facing := 1
+var left := false
+var right := false
+var jump := false
+var attack := false
+var attack_time := 0.0
+var attack_duration := 0.46
+var attack_facing := 1
+var attack_hit_pending := false
+var attack_burst_charged := false
+var combat_hitstop := 0.0
+var hero_hurt_time := 0.0
+var hero_land_time := 0.0
+var enemy_stagger := 0.0
+var enemy_recovery := 0.0
+var enemy_attack_duration := 0.62
+var enemy_strike_fx := 0.0
+var impact_time := 0.0
+var impact_pos := Vector2.ZERO
+var enemy_death_time := 0.0
+var death_x := 0.0
+var death_kind := 0
+var death_direction := -1.0
+var death_is_boss := false
+var octagon_burst := 0.0
+var octagon_burst_strength := 0.0
+var invulnerable := 0.0
+var health := 100
+var upgrades := 0
+var enemy_alive := true
+var enemy_hp := 3
+var enemy_flash := 0.0
+var enemy_x := 670.0
+var elapsed := 0.0
+var touches := {}
+var sparks: Array[Vector2] = []
+var rng := RandomNumberGenerator.new()
+var boss_hp := 8
+var ending_time := 0.0
+var paused := false
+var map_visible := false
+var deaths := 0
+var defeat_fx := 0.0
+var defeat_x := 0.0
+var enemy_patrol := 0.0
+var enemy_state := "patrol"
+var enemy_attack_timer := 0.0
+var enemy_attack_cooldown := 1.4
+var enemy_projectiles: Array[Vector2] = []
+var projectile_directions: Array[float] = []
+var attack_queued := false
+var combo_step := 0
+var combo_window := 0.0
+var enemy_direction := -1.0
+var enemy_anim := 0.0
+var projectile_pending := false
+var hit_fx := 0.0
+var final_stage := 0
+var final_robot := false
+var hero_step := 0.0
+var model_names := ["Бронежук", "Механический паук", "Электродрон", "Робот-охранник", "Бронетаран", "Протокол защиты", "Дозорный", "Страж с электропосохом"]
+
+var attack_cooldown := 0.0
+var dash_time := 0.0
+var dash_cooldown := 0.0
+var jump_held := false
+var coyote_time := 0.0
+var jump_buffer := 0.0
+var shield_time := 0.0
+var shield_cooldown := 0.0
+var pulse_cooldown := 0.0
+var pulse_fx := 0.0
+var boss_arena = preload("res://scripts/boss_arenas.gd").new()
+var final_phase_started := false
+var boss_phase := 0
+var boss_action := "idle"
+var boss_telegraph := 0.0
+var boss_cooldown := 1.4
+var boss_shockwaves: Array[Vector2] = []
+var boss_stun := 0.0
+var boss_flash := 0.0
+# Alpha 1.4: exploration, loot, platforming, new abilities and fairer telegraphs.
+const MAX_HEALTH := 100
+const CHARGE_SECONDS := 1.0
+var attack_held := false
+var attack_touch_index := -1
+var attack_charge := 0.0
+var charged_next := false
+var current_charged := false
+var vision_time := 0.0
+var vision_cooldown := 0.0
+
+func max_health() -> int:
+    return 125 if upgrades >= 4 else 100
+
+const MAX_ENERGY := 100.0
+const COST_DASH := 18.0
+const COST_SHIELD := 28.0
+const COST_PULSE := 34.0
+const COST_MINE := 24.0
+var scrap := 0
+var repair_kits := 2
+var looted_ids: Array[String] = []
+var loot_items: Array[Dictionary] = []
+var turrets: Array[Dictionary] = []
+var hazards: Array[Dictionary] = []
+var platforms: Array[Rect2] = []
+var mine_cooldown := 0.0
+var player_mines: Array[Dictionary] = []
+var enemy_strike_pending := false
+var air_jumps := 0
+var boss_charge_time := 0.0
+var boss_charge_dir := -1.0
+var boss_mines: Array[Vector2] = []
+var boss_move_count := 0
+var boss_attack_fx := 0.0
+var boss_attack_kind := ""
+var boss_target_x := 0.0
+var boss_traps: Array[Vector2] = []
+var room_intro_time := 0.0
+var notice_time := 0.0
+var notice_text := ""
+var screen_shake := 0.0
+var mine_fx: Array[Vector2] = []
+var sound_pool: Array[AudioStreamPlayer] = []
+var sfx_swing: AudioStream = preload("res://audio/swing.wav")
+var sfx_octagon: AudioStream = preload("res://audio/octagon_hit.wav")
+var sfx_hit: AudioStream = preload("res://audio/metal_hit.wav")
+var sfx_pickup: AudioStream = preload("res://audio/pickup.wav")
+var sfx_zap: AudioStream = preload("res://audio/zap.wav")
+var sfx_hurt: AudioStream = preload("res://audio/hurt.wav")
+var sfx_warning: AudioStream = preload("res://audio/warning.wav")
+var sfx_repair: AudioStream = preload("res://audio/repair.wav")
+var sfx_shield: AudioStream = preload("res://audio/shield.wav")
+# Alpha 1.6: exploration, combat readability, and accessibility.
+var difficulty := 1
+var camera_shake_enabled := true
+var ui_opacity := 0.84
+var damage_numbers: Array[Dictionary] = []
+var debris_particles: Array[Dictionary] = []
+var footstep_fx: Array[Dictionary] = []
+var parry_window := 0.0
+var parry_cooldown := 0.0
+var perfect_parries := 0
+var kills := 0
+var explored_sectors: Array[int] = []
+var room_time := 0.0
+var best_room_times: Array[float] = []
+var checkpoint_x := 95.0
+var checkpoint_active := false
+var hint_index := 0
+var tutorial_enabled := true
+var slow_motion := 0.0
+var enemy_enraged := false
+var enemy_shot_spread := 0.0
+var hero_trail: Array[Vector2] = []
+var pickup_streak := 0
+var pickup_streak_timer := 0.0
+var boss_intro_shown := false
+var enemy_last_hit := 0.0
+var menu_selection := 0
+var menu_flash := 0.0
+var menu_pending := -1
+var menu_buttons := [Rect2(68, 194, 278, 51), Rect2(68, 252, 278, 51), Rect2(68, 310, 278, 51), Rect2(68, 368, 278, 51), Rect2(68, 426, 278, 51)]
+
+
+# WORLD50: 50 playable rooms arranged on a real 10x5 grid; five bosses.
+const WORLD_ROOMS := 50
+const WORLD_COLUMNS := 10
+const WORLD_ROWS := 5
+const BOSS_ROOMS := [9, 19, 29, 39, 49]
+const BOSS_REWARDS := ["ЭЛЕКТРО-КЛИНОК", "МАГНИТНЫЙ РЫВОК", "ТУРБО-ЩИТ", "ИМПУЛЬСНЫЙ ЛУЧ", "ЯДРО СТРАЖА"]
+const ENEMY_NAMES := ["Бронежук", "Паук-резак", "Электродрон", "Патрульный", "Бронетаран", "Огнемётчик", "Лазерный дозор", "Магнитный клещ", "Снайпер", "Механическая оса", "Кислотник", "Сапёр", "Тесла-шар", "Бурильщик", "Плазменный жук", "Стальной волк", "Крио-дрон", "Ракетчик", "Щитоносец", "Теневой робот"]
+var med_potions := 3
+var defeated_rooms: Array[int] = []
+var earned_boss_rewards: Array[int] = []
+var inventory_visible := false
+var enemy_type := 0
+var boss_active := false
+var room_backdrop: Array[Texture2D] = []
+func sector_index() -> int:
+    return clampi(int(room / 10), 0, 4)
+func boss_room() -> bool:
+    return BOSS_ROOMS.has(room)
+func room_map_cell(index: int) -> Vector2i:
+    var row := int(index / WORLD_COLUMNS)
+    var col := index % WORLD_COLUMNS
+    if row % 2 == 1: col = WORLD_COLUMNS - 1 - col
+    return Vector2i(col, row)
+func use_med_potion() -> void:
+    if med_potions <= 0 or health >= max_health(): return
+    med_potions -= 1
+    health = mini(max_health(), health + 60)
+    play_sfx(sfx_repair)
+    notice_text = "ЗЕЛЬЕ: +3 HP"
+    notice_time = 1.5
+    save_game()
+func draw_world_map() -> void:
+    draw_rect(Rect2(58, 45, 844, 450), Color("101b29", 0.98))
+    draw_rect(Rect2(58, 45, 844, 450), Color("7299aa"), false, 2.0)
+    txt("КАРТА КОМПЛЕКСА", Vector2(90, 85), 24, Color("eac496"))
+    txt("КОМНАТА %d / 50   •   ОТКРЫТО %d" % [room + 1, explored_sectors.size()], Vector2(90, 112), 15, Color("a6c4d0"))
+    var origin := Vector2(165, 145)
+    var step := Vector2(64, 52)
+    var size := Vector2(52, 38)
+    # The campaign advances in order. Connect only rooms the player has visited.
+    for i in range(WORLD_ROOMS - 1):
+        if explored_sectors.has(i) and explored_sectors.has(i + 1):
+            var a := origin + Vector2(room_map_cell(i)) * step + size / 2
+            var b := origin + Vector2(room_map_cell(i + 1)) * step + size / 2
+            draw_line(a, b, Color("789cab"), 5)
+    for i in range(WORLD_ROOMS):
+        if not explored_sectors.has(i) and i != room: continue
+        var xy := origin + Vector2(room_map_cell(i)) * step
+        var fill := Color("304b5d")
+        if defeated_rooms.has(i): fill = Color("466f67")
+        if BOSS_ROOMS.has(i): fill = Color("805155")
+        draw_rect(Rect2(xy, size), fill)
+        draw_rect(Rect2(xy, size), Color("95bdc8") if i == room else Color("668b99"), false, 2)
+        if BOSS_ROOMS.has(i):
+            draw_circle(xy + size / 2, 5, Color("ffb777"))
+        if i == room:
+            draw_circle(xy + size / 2, 6, Color("e5faf3"))
+            draw_circle(xy + size / 2, 3, Color("6bdcf1"))
+    txt("● ВЫ ЗДЕСЬ     ЗЕЛЁНЫЙ — ЗАЧИЩЕНО     ОРАНЖЕВЫЙ — БОСС", Vector2(91, 449), 15, Color("c9dedc"))
+    txt("КАСАНИЕ / TAB — ЗАКРЫТЬ", Vector2(600, 480), 13, Color("9eb4c2"))
+func draw_inventory() -> void:
+    draw_rect(Rect2(170, 110, 620, 325), Color(0.018, 0.035, 0.052, 0.97))
+    draw_rect(Rect2(170, 110, 620, 325), Color("a5bac4"), false, 2.0)
+    txt("ИНВЕНТАРЬ", Vector2(205, 151), 28, Color("ffc58d"))
+    txt("ЗЕЛЬЕ ЛЕЧЕНИЯ: %d   [1] / КНОПКА" % med_potions, Vector2(210, 205), 19)
+    txt("РЕМКОМПЛЕКТЫ: %d" % repair_kits, Vector2(210, 251), 19)
+    txt("ДЕТАЛИ: %d    МОДУЛИ: %d/5" % [scrap, earned_boss_rewards.size()], Vector2(210, 295), 19)
+    for i in earned_boss_rewards:
+        txt(BOSS_REWARDS[i], Vector2(210 + (i % 2) * 270, 337 + int(i / 2) * 25), 13, Color("80e7ff"))
+    txt("КОСНИСЬ ЭКРАНА, ЧТОБЫ ЗАКРЫТЬ", Vector2(210, 413), 15)
+
+func _ready() -> void:
+    for i in range(4):
+        var player := AudioStreamPlayer.new()
+        player.volume_db = -12.0
+        add_child(player)
+        sound_pool.append(player)
+    rng.randomize()
+    load_game()
+    queue_redraw()
+
+func play_sfx(stream: AudioStream) -> void:
+    for player in sound_pool:
+        if not player.playing:
+            player.stream = stream
+            player.play()
+            return
+
+func save_game() -> void:
+    var cfg := ConfigFile.new()
+    cfg.set_value("progress", "room", room)
+    cfg.set_value("progress", "med_potions", med_potions)
+    cfg.set_value("progress", "defeated_rooms", defeated_rooms)
+    cfg.set_value("progress", "earned_boss_rewards", earned_boss_rewards)
+    cfg.set_value("progress", "upgrades", upgrades)
+    cfg.set_value("progress", "health", health)
+    cfg.set_value("progress", "health_scale", 100)
+    cfg.set_value("progress", "final_phase_started", final_phase_started)
+    cfg.set_value("progress", "deaths", deaths)
+    cfg.set_value("progress", "scrap", scrap)
+    cfg.set_value("progress", "repair_kits", repair_kits)
+    cfg.set_value("progress", "looted_ids", looted_ids)
+    cfg.set_value("progress", "difficulty", difficulty)
+    cfg.set_value("progress", "kills", kills)
+    cfg.set_value("progress", "perfect_parries", perfect_parries)
+    cfg.set_value("progress", "explored_sectors", explored_sectors)
+    cfg.set_value("progress", "best_room_times", best_room_times)
+    cfg.set_value("progress", "tutorial_enabled", tutorial_enabled)
+    cfg.set_value("progress", "camera_shake_enabled", camera_shake_enabled)
+    cfg.save("user://deadworkshop_alpha_2_6_50_rooms.cfg")
+
+func load_game() -> void:
+    var cfg := ConfigFile.new()
+    if cfg.load("user://deadworkshop_alpha_2_6_50_rooms.cfg") == OK:
+        room = clampi(int(cfg.get_value("progress", "room", 0)), 0, WORLD_ROOMS - 1)
+        med_potions = maxi(0, int(cfg.get_value("progress", "med_potions", 3)))
+        defeated_rooms.clear()
+        for v in cfg.get_value("progress", "defeated_rooms", []): defeated_rooms.append(int(v))
+        earned_boss_rewards.clear()
+        for v in cfg.get_value("progress", "earned_boss_rewards", []): earned_boss_rewards.append(int(v))
+        upgrades = maxi(clampi(int(cfg.get_value("progress", "upgrades", 0)), 0, 5), mini(earned_boss_rewards.size(), 5))
+        var saved_health := int(cfg.get_value("progress", "health", 5))
+        if int(cfg.get_value("progress", "health_scale", 5)) == 5:
+            saved_health *= 20
+        health = clampi(saved_health, 1, max_health())
+        final_phase_started = bool(cfg.get_value("progress", "final_phase_started", false))
+        deaths = maxi(0, int(cfg.get_value("progress", "deaths", 0)))
+        scrap = maxi(0, int(cfg.get_value("progress", "scrap", 0)))
+        repair_kits = clampi(int(cfg.get_value("progress", "repair_kits", 2)), 0, 5)
+        difficulty = clampi(int(cfg.get_value("progress", "difficulty", 1)), 0, 2)
+        kills = maxi(0, int(cfg.get_value("progress", "kills", 0)))
+        perfect_parries = maxi(0, int(cfg.get_value("progress", "perfect_parries", 0)))
+        explored_sectors.clear()
+        for v in cfg.get_value("progress", "explored_sectors", []): explored_sectors.append(int(v))
+        best_room_times.clear()
+        for v in cfg.get_value("progress", "best_room_times", []): best_room_times.append(float(v))
+        tutorial_enabled = bool(cfg.get_value("progress", "tutorial_enabled", true))
+        camera_shake_enabled = bool(cfg.get_value("progress", "camera_shake_enabled", true))
+        looted_ids.clear()
+        for entry in cfg.get_value("progress", "looted_ids", []):
+            looted_ids.append(str(entry))
+
+func begin_boss_cutscene(index: int) -> void:
+    cutscene_boss = clampi(index, 0, 4)
+    cutscene_step = 0
+    cutscene_elapsed = 0.0
+    cutscene_finished = false
+    mode = "cutscene"
+    touches.clear()
+    left = false
+    right = false
+    jump_held = false
+    paused = false
+    save_game()
+
+func advance_boss_cutscene() -> void:
+    if mode != "cutscene": return
+    cutscene_step += 1
+    cutscene_elapsed = 0.0
+    if cutscene_step >= 4:
+        # Installing a module persists and affects the animated cyborg sprite.
+        upgrades = maxi(upgrades, mini(earned_boss_rewards.size(), 5))
+        health = mini(max_health(), health + 40)
+        save_game()
+        if cutscene_boss == 4:
+            mode = "play"
+            notice_text = "КИБЕР-ШЕЯ АКТИВНА — ФИНАЛЬНАЯ ФАЗА"
+            notice_time = 3.0
+        else:
+            mode = "play"
+            notice_text = "УСТАНОВЛЕНО: %s" % MODULE_NAMES[cutscene_boss]
+            notice_time = 3.0
+        cutscene_boss = -1
+
+func draw_story_scene() -> void:
+    if mode == "cutscene":
+        SurvivorStory.draw(self, survivor_portraits, cutscene_boss, cutscene_step, cutscene_elapsed, false, upgrades)
+    elif mode == "ending":
+        var ending_step := mini(3, int(ending_time / 4.0))
+        SurvivorStory.draw(self, survivor_portraits, 4, ending_step, fmod(ending_time, 4.0), true, upgrades)
+
+func start_game(new_game: bool) -> void:
+    if new_game:
+        room = 0
+        med_potions = 3
+        defeated_rooms.clear()
+        earned_boss_rewards.clear()
+        upgrades = 0
+        health = 100
+        boss_hp = 24
+        deaths = 0
+        scrap = 0
+        repair_kits = 2
+        kills = 0
+        perfect_parries = 0
+        explored_sectors.clear()
+        best_room_times.clear()
+        looted_ids.clear()
+        boss_move_count = 0
+        final_phase_started = false
+    mode = "play"
+    attack_held = false
+    attack_charge = 0.0
+    vision_time = 0.0
+    vision_cooldown = 0.0
+    touches.clear()
+    left = false
+    right = false
+    jump_held = false
+    paused = false
+    enter_room()
+
+func enter_room() -> void:
+    boss_arena.reset()
+    hero = Vector2(95, FLOOR)
+    vel = Vector2.ZERO
+    room_time = 0.0
+    checkpoint_x = 95.0
+    checkpoint_active = false
+    enemy_enraged = false
+    enemy_shot_spread = 0.0
+    if not explored_sectors.has(room): explored_sectors.append(room)
+    if boss_room():
+        boss_intro_shown = true
+        notice_text = "СТРАЖ: УКЛОНЯЙСЯ ОТ ПРЕДУПРЕЖДЕНИЙ"
+        notice_time = 3.8
+    enemy_alive = not defeated_rooms.has(room)
+    enemy_type = (room * 7 + int(room / 5)) % 20
+    boss_active = boss_room()
+    enemy_hp = (24 + int(room / 10) if boss_active else 4 + int(room / 20)) + (difficulty - 1) * (5 if boss_active else 1)
+    enemy_x = 745.0 if boss_active else 670.0
+    enemy_state = "patrol"
+    enemy_attack_timer = 0.0
+    enemy_attack_cooldown = 1.4
+    enemy_projectiles.clear()
+    damage_numbers.clear()
+    debris_particles.clear()
+    hero_trail.clear()
+    boss_shockwaves.clear()
+    boss_action = "idle"
+    boss_telegraph = 0.0
+    boss_cooldown = 1.4
+    boss_stun = 0.0
+    projectile_pending = false
+    projectile_directions.clear()
+    enemy_strike_pending = false
+    boss_charge_time = 0.0
+    boss_mines.clear()
+    boss_traps.clear()
+    boss_attack_fx = 0.0
+    boss_attack_kind = ""
+    player_mines.clear()
+    mine_fx.clear()
+    attack = false
+    attack_queued = false
+    attack_time = 0.0
+    attack_hit_pending = false
+    attack_queued = false
+    combat_hitstop = 0.0
+    hero_hurt_time = 0.0
+    hero_land_time = 0.0
+    enemy_stagger = 0.0
+    enemy_recovery = 0.0
+    enemy_strike_fx = 0.0
+    impact_time = 0.0
+    enemy_death_time = 0.0
+    octagon_burst = 0.0
+    attack_cooldown = 0.0
+    combo_window = 0.0
+    shield_time = 0.0
+    invulnerable = 0.0
+    air_jumps = 0
+    room_intro_time = 3.2
+    platforms.clear()
+    if room % 8 == 2 or room % 8 == 4 or room % 8 == 6:
+        platforms.append(Rect2(265, 263, 142, 12))
+        platforms.append(Rect2(485, 230, 136, 12))
+    elif room % 8 == 3 or room % 8 == 5:
+        platforms.append(Rect2(390, 267, 140, 12))
+    hazards.clear()
+    var hazard_count := 1 if room == 0 else 3 if room % 8 >= 6 else 2
+    for i in range(hazard_count):
+        hazards.append({"x": 325.0 + float(i) * 205.0 + float(room % 2) * 18.0, "phase": float(i) * 1.7 + float(room) * 0.65, "kind": (i + room) % 3})
+    turrets.clear()
+    if room % 8 >= 3 and room % 8 < 7:
+        turrets.append({"x": 390.0, "hp": 2, "timer": 1.8, "flash": 0.0})
+        if room % 8 >= 5:
+            turrets.append({"x": 565.0, "hp": 2, "timer": 2.4, "flash": 0.0})
+    loot_items.clear()
+    for i in range(3):
+        var identifier := "%d:%d" % [room, i]
+        if not looted_ids.has(identifier):
+            loot_items.append({"id": identifier, "x": 265.0 + float(i) * 230.0, "y": FLOOR - 48.0 - (16.0 if i == 1 else 0.0)})
+    save_game()
+
+func _process(delta: float) -> void:
+    elapsed += delta
+    menu_flash = maxf(0.0, menu_flash - delta)
+    parry_window = maxf(0.0, parry_window - delta)
+    parry_cooldown = maxf(0.0, parry_cooldown - delta)
+    slow_motion = maxf(0.0, slow_motion - delta)
+    pickup_streak_timer = maxf(0.0, pickup_streak_timer - delta)
+    if pickup_streak_timer <= 0.0: pickup_streak = 0
+    for i in range(damage_numbers.size() - 1, -1, -1):
+        var dn: Dictionary = damage_numbers[i]
+        dn["y"] = float(dn["y"]) - delta * 52.0
+        dn["t"] = float(dn["t"]) - delta
+        if float(dn["t"]) <= 0.0: damage_numbers.remove_at(i)
+        else: damage_numbers[i] = dn
+    for i in range(debris_particles.size() - 1, -1, -1):
+        var dp: Dictionary = debris_particles[i]
+        dp["p"] = Vector2(dp["p"]) + Vector2(dp["v"]) * delta
+        dp["v"] = Vector2(dp["v"]) + Vector2(0, 160) * delta
+        dp["t"] = float(dp["t"]) - delta
+        if float(dp["t"]) <= 0.0: debris_particles.remove_at(i)
+        else: debris_particles[i] = dp
+    for i in range(footstep_fx.size() - 1, -1, -1):
+        var fx: Dictionary = footstep_fx[i]
+        fx["t"] = float(fx["t"]) - delta
+        if float(fx["t"]) <= 0.0: footstep_fx.remove_at(i)
+        else: footstep_fx[i] = fx
+    if mode == "menu" and menu_pending >= 0 and menu_flash <= 0.0:
+        var action := menu_pending
+        menu_pending = -1
+        if action == 0: start_game(true)
+        elif action == 1: start_game(false)
+        elif action == 2: mode = "settings"
+        elif action == 3: mode = "credits"
+        elif action == 4: get_tree().quit()
+    octagon_burst = maxf(0.0, octagon_burst - delta)
+    mine_cooldown = maxf(0.0, mine_cooldown - delta)
+    notice_time = maxf(0.0, notice_time - delta)
+    room_intro_time = maxf(0.0, room_intro_time - delta)
+    screen_shake = maxf(0.0, screen_shake - delta * 3.0)
+    for i in range(mine_fx.size() - 1, -1, -1):
+        var effect := mine_fx[i]
+        effect.y -= delta
+        if effect.y <= 0.0: mine_fx.remove_at(i)
+        else: mine_fx[i] = effect
+    invulnerable = maxf(0.0, invulnerable - delta)
+    enemy_flash = maxf(0.0, enemy_flash - delta)
+    defeat_fx = maxf(0.0, defeat_fx - delta)
+    enemy_death_time = maxf(0.0, enemy_death_time - delta)
+    hit_fx = maxf(0.0, hit_fx - delta)
+    dash_time = maxf(0.0, dash_time - delta)
+    dash_cooldown = maxf(0.0, dash_cooldown - delta)
+    shield_time = maxf(0.0, shield_time - delta)
+    shield_cooldown = maxf(0.0, shield_cooldown - delta)
+    pulse_cooldown = maxf(0.0, pulse_cooldown - delta)
+    pulse_fx = maxf(0.0, pulse_fx - delta)
+    boss_flash = maxf(0.0, boss_flash - delta)
+    if mode == "cutscene":
+        cutscene_elapsed += delta
+        if cutscene_elapsed >= CUTSCENE_STEP_TIME:
+            advance_boss_cutscene()
+    if mode == "ending":
+        ending_time += delta
+        final_stage = mini(int(ending_time / 4.0), 3)
+    if mode == "play" and not paused:
+        room_time += delta
+        if dash_time > 0.0 and int(elapsed * 25.0) % 2 == 0:
+            hero_trail.append(hero)
+        if hero_trail.size() > 8: hero_trail.pop_front()
+        if dash_time <= 0.0 and hero_trail.size() > 0: hero_trail.pop_front()
+        if rng.randf() < delta * 14.0:
+            sparks.append(Vector2(rng.randf_range(485, 530), rng.randf_range(145, 245)))
+        if sparks.size() > 40:
+            sparks.pop_front()
+        for i in range(sparks.size()):
+            sparks[i] += Vector2(sin(elapsed * 6.0 + i) * 12.0, 90.0) * delta
+    queue_redraw()
+
+func _physics_process(delta: float) -> void:
+    if mode != "play" or paused:
+        return
+    if combat_hitstop > 0.0:
+        combat_hitstop = maxf(0.0, combat_hitstop - delta)
+        return
+    update_player_combat(delta)
+    if attack_held and upgrades >= 1:
+        attack_charge = minf(CHARGE_SECONDS, attack_charge + delta)
+    vision_time = maxf(0.0, vision_time - delta)
+    vision_cooldown = maxf(0.0, vision_cooldown - delta)
+    jump_buffer = maxf(0.0, jump_buffer - delta)
+    if mode != "play": return
+    var direction := int(right) - int(left)
+    if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): direction -= 1
+    if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): direction += 1
+    direction += int(Input.get_axis("ui_left", "ui_right") * 1.1)
+    direction = clampi(direction, -1, 1)
+    if direction != 0 and attack_time <= 0.0: facing = direction
+    var target_speed := direction * (275.0 if upgrades >= 3 else 220.0)
+    if hero_hurt_time > 0.0:
+        vel.x = move_toward(vel.x, 0.0, 420.0 * delta)
+    else:
+        vel.x = move_toward(vel.x, target_speed, (1650.0 if direction != 0 else 2150.0) * delta)
+    if attack_time > 0.0:
+        vel.x *= 0.75
+        if attack_time < attack_duration * 0.66 and attack_time > attack_duration * 0.38:
+            vel.x += float(attack_facing) * 55.0
+    if dash_time > 0.0: vel.x = facing * 550.0
+    var gravity := 1450.0 if vel.y < 0.0 and not Input.is_key_pressed(KEY_SPACE) and not jump_held else 1050.0
+    vel.y += gravity * delta
+    if Input.is_action_just_pressed("ui_accept"): jump = true
+    if jump: jump_buffer = 0.13
+    jump = false
+    if hero_is_grounded(): coyote_time = 0.09
+    else: coyote_time = maxf(0.0, coyote_time - delta)
+    if jump_buffer > 0.0 and coyote_time > 0.0:
+        vel.y = -490.0
+        jump_buffer = 0.0
+        coyote_time = 0.0
+    elif jump_buffer > 0.0 and upgrades >= 3 and air_jumps < 1 and not hero_is_grounded():
+        vel.y = -430.0
+        air_jumps += 1
+        jump_buffer = 0.0
+        pulse_fx = maxf(pulse_fx, 0.12)
+    var previous_foot_y := hero.y
+    hero += vel * delta
+    if vel.y >= 0.0:
+        for ledge in platforms:
+            if hero.x >= ledge.position.x - 8.0 and hero.x <= ledge.end.x + 8.0 and previous_foot_y <= ledge.position.y + 7.0 and hero.y >= ledge.position.y:
+                if vel.y > 180.0: hero_land_time = 0.16
+                hero.y = ledge.position.y
+                vel.y = 0.0
+                break
+    hero_step += absf(vel.x) * delta / 24.0
+    if absf(vel.x) > 85.0 and hero_is_grounded() and int(hero_step * 2.0) != int((hero_step - absf(vel.x) * delta / 24.0) * 2.0):
+        footstep_fx.append({"p": Vector2(hero.x, hero.y), "t": 0.3})
+    if hero.y > FLOOR:
+        if vel.y > 180.0: hero_land_time = 0.16
+        hero.y = FLOOR
+        vel.y = 0.0
+    if hero_is_grounded(): air_jumps = 0
+    hero.x = clampf(hero.x, 25.0, 925.0)
+    if not checkpoint_active and hero.x > 470.0:
+        checkpoint_active = true
+        checkpoint_x = 470.0
+        notice_text = "КОНТРОЛЬНАЯ ТОЧКА АКТИВИРОВАНА"
+        notice_time = 1.8
+        play_sfx(sfx_pickup)
+    update_level_systems(delta)
+    if enemy_alive and boss_active:
+        update_guardian(delta)
+    elif enemy_alive:
+        update_regular_enemy(delta)
+    for i in range(enemy_projectiles.size() - 1, -1, -1):
+        var projectile := enemy_projectiles[i]
+        projectile.x += projectile_directions[i] * (230.0 + float(enemy_type) * 9.0) * delta
+        enemy_projectiles[i] = projectile
+        if projectile.distance_to(hero + Vector2(0, -44)) < 24.0:
+            enemy_projectiles.remove_at(i)
+            projectile_directions.remove_at(i)
+            apply_damage(projectile.x)
+            if enemy_projectiles.is_empty(): break
+        elif projectile.x < 0.0 or projectile.x > W:
+            enemy_projectiles.remove_at(i)
+            projectile_directions.remove_at(i)
+    if attack:
+        attack = false
+        if attack_cooldown > 0.0:
+            attack_queued = true
+        else:
+            perform_octagon_attack()
+    if attack_queued and attack_cooldown <= 0.0:
+        attack_queued = false
+        perform_octagon_attack()
+    if hero.x > 910.0 and not enemy_alive and turrets.is_empty():
+        if room == WORLD_ROOMS - 1:
+            mode = "ending"
+            ending_time = 0.0
+            final_stage = 0
+            save_game()
+        else:
+            room += 1
+            upgrades = mini(earned_boss_rewards.size(), 5)
+            health = mini(max_health(), health + 40)
+            repair_kits = mini(5, repair_kits + 1)
+            notice_text = "НОВЫЙ МОДУЛЬ: %s" % ["Человек", "Кибер-рука", "Кибер-глаза", "Кибер-ноги", "Кибер-спина", "Кибер-шея"][upgrades]
+            notice_time = 3.0
+            enter_room()
+
+
+func perform_octagon_attack() -> void:
+    if attack_time > 0.0 or hero_hurt_time > 0.0: return
+    play_sfx(sfx_octagon)
+    combo_step = (combo_step + 1) % 3 if combo_window > 0.0 else 0
+    attack_duration = 0.58 if combo_step == 2 else 0.46
+    attack_time = attack_duration
+    attack_cooldown = attack_duration + 0.035
+    combo_window = attack_duration + 0.40
+    attack_facing = facing
+    attack_hit_pending = true
+    current_charged = charged_next and upgrades >= 1
+    charged_next = false
+    attack_burst_charged = combo_step == 2
+
+func update_player_combat(delta: float) -> void:
+    attack_cooldown = maxf(0.0, attack_cooldown - delta)
+    combo_window = maxf(0.0, combo_window - delta)
+    hero_hurt_time = maxf(0.0, hero_hurt_time - delta)
+    hero_land_time = maxf(0.0, hero_land_time - delta)
+    enemy_stagger = maxf(0.0, enemy_stagger - delta)
+    enemy_recovery = maxf(0.0, enemy_recovery - delta)
+    enemy_strike_fx = maxf(0.0, enemy_strike_fx - delta)
+    impact_time = maxf(0.0, impact_time - delta)
+    attack_time = maxf(0.0, attack_time - delta)
+    # Exactly one collision test when the drawn swing reaches contact.
+    if attack_hit_pending and attack_time <= attack_duration * 0.51:
+        attack_hit_pending = false
+        resolve_octagon_hit()
+
+func resolve_octagon_hit() -> void:
+    var burst := combo_step == 2
+    octagon_burst = 0.30 if burst else 0.0
+    octagon_burst_strength = 1.4 if attack_burst_charged else 1.0
+    var forward_range := 98.0 if upgrades >= 1 else 84.0
+    var hit_range := 128.0 if burst and attack_burst_charged else 106.0
+    var delta_x := enemy_x - hero.x
+    var in_front := delta_x * float(attack_facing) >= -10.0 and delta_x * float(attack_facing) <= forward_range
+    var landed := false
+    if enemy_alive and hero.y > FLOOR - 125.0 and ((burst and absf(delta_x) <= hit_range) or in_front):
+        impact_pos = Vector2(enemy_x, FLOOR - 58)
+        impact_time = 0.22
+        var damage := (2 if burst else 1) * (2 if current_charged else 1) * (2 if rng.randf() < (0.20 if upgrades >= 5 else 0.05) else 1)
+        damage_enemy(damage)
+        enemy_x = clampf(enemy_x + float(attack_facing) * (6.0 if boss_active else 17.0), 300.0, 880.0)
+        landed = true
+    for i in range(turrets.size() - 1, -1, -1):
+        var tx := float(turrets[i]["x"]) - hero.x
+        if hero.y > FLOOR - 125.0 and ((burst and absf(tx) <= hit_range) or (tx * float(attack_facing) >= -10.0 and tx * float(attack_facing) <= forward_range)):
+            impact_pos = Vector2(float(turrets[i]["x"]), FLOOR - 65)
+            impact_time = 0.22
+            hit_turret(i, 2 if burst else 1)
+            landed = true
+    if landed:
+        combat_hitstop = 0.065 if burst else 0.035
+        screen_shake = maxf(screen_shake, 0.65 if burst else 0.22)
+        hit_fx = maxf(hit_fx, 0.14)
+
+func update_regular_enemy(delta: float) -> void:
+    enemy_anim += delta
+    var distance := hero.x - enemy_x
+    var kind := enemy_type % 5
+    enemy_enraged = enemy_hp <= maxi(1, int((4 + int(room / 20)) / 2))
+    var detection := 230.0 + float(enemy_type) * 6.0 + (65.0 if enemy_enraged else 0.0)
+    if enemy_stagger > 0.0:
+        enemy_state = "hurt"
+        return
+    if enemy_attack_timer > 0.0:
+        enemy_attack_timer = maxf(0.0, enemy_attack_timer - delta)
+        enemy_state = "windup" if enemy_attack_timer > 0.20 else "strike"
+        if enemy_attack_timer <= 0.20:
+            if projectile_pending:
+                enemy_projectiles.append(Vector2(enemy_x + enemy_direction * 36, FLOOR - 48))
+                projectile_directions.append(enemy_direction)
+                projectile_pending = false
+                enemy_strike_fx = 0.20
+            if enemy_strike_pending:
+                var strike_reach: float = [98.0, 110.0, 90.0, 104.0, 116.0][kind]
+                if absf(hero.x - enemy_x) < strike_reach and (hero.x - enemy_x) * enemy_direction >= -8 and hero.y > FLOOR - 112:
+                    apply_damage(enemy_x)
+                enemy_strike_pending = false
+                enemy_strike_fx = 0.20
+        if enemy_attack_timer <= 0.0:
+            enemy_recovery = 0.32 if kind != 1 else 0.46
+        return
+    if enemy_recovery > 0.0:
+        enemy_state = "recover"
+        return
+    enemy_attack_cooldown = maxf(0.0, enemy_attack_cooldown - delta)
+    enemy_state = "chase" if absf(distance) < detection and hero.y > FLOOR - 115 else "patrol"
+    if enemy_state == "chase":
+        if absf(distance) > 4: enemy_direction = signf(distance)
+        var ranged := kind == 2
+        var reach := 240.0 if ranged else 105.0
+        if absf(distance) < reach and enemy_attack_cooldown <= 0.0:
+            enemy_attack_duration = (0.76 if kind == 1 else 0.62) - (0.08 if enemy_enraged else 0.0)
+            enemy_attack_timer = enemy_attack_duration
+            enemy_attack_cooldown = 0.75 if enemy_enraged else 1.05
+            projectile_pending = ranged
+            enemy_strike_pending = not ranged
+            enemy_state = "windup"
+        elif ranged and absf(distance) < 120.0:
+            # The shooter creates space without changing the direction it faces.
+            enemy_x -= enemy_direction * 48.0 * delta
+        elif absf(distance) > (160.0 if ranged else 73.0):
+            var speed := (64.0 + float(enemy_type % 5) * 12.0) * (1.25 if enemy_enraged else 1.0)
+            if kind == 1 and absf(distance) > 150.0:
+                speed *= 1.22
+            enemy_x += enemy_direction * speed * delta
+    else:
+        enemy_patrol += delta
+        enemy_direction = 1.0 if sin(enemy_patrol * 0.8) > 0 else -1.0
+        enemy_x += enemy_direction * 18 * delta
+    enemy_x = clampf(enemy_x, 300, 880)
+
+func use_parry() -> void:
+    if paused or parry_cooldown > 0.0: return
+    parry_window = 0.24
+    parry_cooldown = 1.35
+    play_sfx(sfx_shield)
+
+func use_shield() -> void:
+    if paused or shield_cooldown > 0.0: return
+    play_sfx(sfx_shield)
+    shield_time = 1.7
+    shield_cooldown = 6.0
+
+func use_vision() -> void:
+    if paused or upgrades < 2 or vision_time > 0.0 or vision_cooldown > 0.0: return
+    vision_time = 30.0
+    vision_cooldown = 60.0
+    notice_text = "КИБЕР-ЗРЕНИЕ: 30 СЕКУНД"
+    notice_time = 2.0
+
+func use_pulse() -> void:
+    if paused or pulse_cooldown > 0.0: return
+    play_sfx(sfx_zap)
+    pulse_cooldown = 4.5
+    pulse_fx = 0.45
+    if enemy_alive and absf(enemy_x - hero.x) < 205.0 and absf(hero.y - FLOOR) < 100.0:
+        damage_enemy(2)
+    for i in range(turrets.size() - 1, -1, -1):
+        if absf(float(turrets[i]["x"]) - hero.x) < 215.0:
+            hit_turret(i, 2)
+
+func apply_damage(source_x: float) -> void:
+    if shield_time > 0.0: return
+    if parry_window > 0.0:
+        parry_window = 0.0
+        perfect_parries += 1
+        pulse_fx = 0.23
+        play_sfx(sfx_hit)
+        if enemy_alive and absf(source_x - enemy_x) < 130.0: damage_enemy(1)
+        damage_numbers.append({"x": hero.x, "y": hero.y - 125, "t": 0.9, "text": "ПАРИРОВАНИЕ"})
+        return
+    if invulnerable > 0.0:
+        return
+    play_sfx(sfx_hurt)
+    health -= 20
+    hero_hurt_time = 0.28
+    attack_time = 0.0
+    attack_hit_pending = false
+    attack_queued = false
+    attack_held = false
+    attack_charge = 0.0
+    damage_numbers.append({"x": hero.x, "y": hero.y - 120, "t": 0.8, "text": "-20 HP"})
+    vel.x = 230.0 if hero.x > source_x else -230.0
+    vel.y = -170.0
+    invulnerable = 1.05
+    screen_shake = 1.0
+    if health <= 0:
+        deaths += 1
+        health = max_health()
+        var respawn_x := checkpoint_x
+        var respawn_active := checkpoint_active
+        enter_room()
+        if respawn_active:
+            hero.x = respawn_x
+            checkpoint_x = respawn_x
+            checkpoint_active = true
+            notice_text = "ВОССТАНОВЛЕНИЕ НА КОНТРОЛЬНОЙ ТОЧКЕ"
+            notice_time = 2.0
+
+func _input(event: InputEvent) -> void:
+    if event is InputEventScreenTouch:
+        if event.pressed:
+            touches[event.index] = event.position
+            var p: Vector2 = event.position * Vector2(W, H) / get_viewport_rect().size
+            if mode == "menu":
+                # Transparent hit areas over the painted menu buttons.
+                for i in range(menu_buttons.size()):
+                    if menu_buttons[i].has_point(p):
+                        menu_selection = i
+                        menu_flash = 0.16
+                        menu_pending = i
+                        break
+            elif mode == "play":
+                if paused:
+                    if p.y < 120.0 and p.x > 835.0:
+                        paused = false
+                    elif Rect2(345, 270, 270, 70).has_point(p):
+                        save_game()
+                        mode = "menu"
+                        paused = false
+                elif inventory_visible:
+                    inventory_visible = false
+                elif map_visible:
+                    map_visible = false
+                elif hit_control(p, ACTION_ATTACK, 51.0):
+                    attack_held = true
+                    attack_touch_index = event.index
+                    attack_charge = 0.0
+                elif hit_control(p, ACTION_JUMP, 47.0):
+                    jump = true
+                    jump_held = true
+                elif hit_control(p, SKILL_DASH, 35.0):
+                    use_dash()
+                elif hit_control(p, SKILL_PULSE, 35.0):
+                    use_vision()
+                elif hit_control(p, SKILL_SHIELD, 35.0):
+                    use_shield()
+                elif hit_control(p, SKILL_MINE, 35.0):
+                    use_mine()
+                elif hit_control(p, QUICK_HP, 30.0):
+                    use_med_potion()
+                elif hit_control(p, QUICK_REPAIR, 30.0):
+                    use_repair()
+                elif hit_control(p, QUICK_PARRY, 30.0):
+                    use_parry()
+                elif p.y < 85.0 and p.x > 910.0:
+                    paused = not paused
+                    if paused: save_game()
+                elif p.y < 85.0 and p.x >= 788.0 and p.x <= 910.0:
+                    map_visible = not map_visible
+                elif p.y < 85.0 and p.x > 675.0 and p.x < 730.0:
+                    inventory_visible = true
+                elif p.y < 85.0 and p.x > 730.0:
+                    map_visible = true
+            elif mode == "cutscene":
+                if cutscene_elapsed > 0.22: advance_boss_cutscene()
+            elif mode == "settings":
+                if Rect2(290, 322, 180, 48).has_point(p): difficulty = (difficulty + 1) % 3
+                elif Rect2(490, 322, 150, 48).has_point(p): tutorial_enabled = not tutorial_enabled
+                else: mode = "menu"
+                save_game()
+            elif mode == "ending" or mode == "credits":
+                if mode == "credits" or ending_time >= 12.0:
+                    mode = "menu"
+                else:
+                    ending_time = minf(12.0, (floorf(ending_time / 4.0) + 1.0) * 4.0)
+        else:
+            if event.index == attack_touch_index:
+                if mode == "play" and not paused:
+                    charged_next = upgrades >= 1 and attack_charge >= CHARGE_SECONDS
+                    attack = true
+                attack_held = false
+                attack_touch_index = -1
+                attack_charge = 0.0
+            touches.erase(event.index)
+            jump_held = false
+        update_touch()
+    elif event is InputEventScreenDrag:
+        touches[event.index] = event.position
+        update_touch()
+    elif event is InputEventKey and not event.pressed and event.keycode == KEY_J:
+        if attack_held and mode == "play" and not paused:
+            charged_next = upgrades >= 1 and attack_charge >= CHARGE_SECONDS
+            attack = true
+        attack_held = false
+        attack_charge = 0.0
+    elif event is InputEventKey and event.pressed and not event.echo:
+        if mode == "menu":
+            if event.keycode == KEY_UP: menu_selection = (menu_selection + 4) % 5
+            elif event.keycode == KEY_DOWN: menu_selection = (menu_selection + 1) % 5
+            elif event.keycode == KEY_ENTER:
+                menu_pending = menu_selection
+                menu_flash = 0.16
+        elif mode == "cutscene" and (event.keycode == KEY_ENTER or event.keycode == KEY_SPACE):
+            advance_boss_cutscene()
+        elif mode == "ending" and event.keycode == KEY_ENTER:
+            if ending_time >= 12.0: mode = "menu"
+        elif mode == "play":
+            if event.keycode == KEY_SPACE or event.keycode == KEY_W:
+                jump = true
+            if event.keycode == KEY_J:
+                attack_held = true
+                attack_charge = 0.0
+            if event.keycode == KEY_L: use_parry()
+            if event.keycode == KEY_K: use_dash()
+            if event.keycode == KEY_Q: use_shield()
+            if event.keycode == KEY_E: use_vision()
+            if event.keycode == KEY_F: use_mine()
+            if event.keycode == KEY_R: use_repair()
+            if event.keycode == KEY_1: use_med_potion()
+            if event.keycode == KEY_I: inventory_visible = not inventory_visible
+            if event.keycode == KEY_TAB:
+                map_visible = not map_visible
+                inventory_visible = false
+            if event.keycode == KEY_ESCAPE:
+                paused = not paused
+                if paused: save_game()
+            if event.keycode == KEY_M and paused:
+                save_game()
+                mode = "menu"
+                paused = false
+
+func update_touch() -> void:
+    left = false
+    right = false
+    jump_held = false
+    for v in touches.values():
+        var p: Vector2 = v * Vector2(W, H) / get_viewport_rect().size
+        if mode != "play" or paused: continue
+        if hit_control(p, ACTION_JUMP, 47.0): jump_held = true
+        if hit_control(p, PAD_LEFT, 46.0): left = true
+        elif hit_control(p, PAD_RIGHT, 46.0): right = true
+        # Jump and attack are triggered on press, not on every drag frame.
+
+func boss_identity() -> int:
+    return maxi(0, BOSS_ROOMS.find(room))
+
+func boss_patterns() -> Array[String]:
+    match boss_identity():
+        0: return ["spider_web", "spider_leap", "spider_venom", "spider_swarm"]
+        1: return ["dog_dash", "dog_missiles", "dog_mines", "dog_burst"]
+        2: return ["jelly_orbs", "jelly_laser", "jelly_storm", "jelly_pulse"]
+        3: return ["crab_claw", "crab_wave", "crab_water", "crab_guard"]
+        _: return ["mantis_slash", "mantis_lunge", "mantis_blades", "mantis_shadow"]
+
+func update_guardian(delta: float) -> void:
+    boss_arena.update(self, delta)
+    if mode != "play" or not enemy_alive: return
+    # Five independent boss move sets, each with telegraph, execution and recovery.
+    var hp_max: int = 24 + int(room / 10) + (difficulty - 1) * 5
+    boss_phase = 2 if enemy_hp <= int(float(hp_max) * 0.33) else 1 if enemy_hp <= int(float(hp_max) * 0.68) else 0
+    boss_attack_fx = maxf(0.0, boss_attack_fx - delta)
+    if boss_charge_time > 0.0:
+        boss_charge_time -= delta
+        enemy_x = clampf(enemy_x + boss_charge_dir * (370.0 + boss_phase * 105.0) * delta, 120.0, 910.0)
+        if absf(hero.x - enemy_x) < 74.0 and hero.y > FLOOR - 120.0:
+            apply_damage(enemy_x)
+    for i in range(boss_mines.size() - 1, -1, -1):
+        var mine: Vector2 = boss_mines[i]
+        mine.y -= delta
+        if mine.y <= 0.0:
+            if absf(hero.x - mine.x) < 51.0 and hero.y > FLOOR - 90.0:
+                apply_damage(mine.x)
+            boss_mines.remove_at(i)
+        else:
+            boss_mines[i] = mine
+    for i in range(boss_traps.size() - 1, -1, -1):
+        var trap: Vector2 = boss_traps[i]
+        trap.y -= delta
+        if absf(hero.x - trap.x) < 38.0 and hero.y > FLOOR - 85.0:
+            apply_damage(trap.x)
+        if trap.y <= 0.0:
+            boss_traps.remove_at(i)
+        else:
+            boss_traps[i] = trap
+    if boss_stun > 0.0:
+        boss_stun -= delta
+    else:
+        if boss_telegraph > 0.0:
+            boss_telegraph -= delta
+            if boss_telegraph <= 0.0:
+                execute_guardian_attack()
+        else:
+            boss_cooldown -= delta
+            if boss_cooldown <= 0.0 and boss_charge_time <= 0.0:
+                var patterns: Array[String] = boss_patterns()
+                boss_action = patterns[(boss_move_count + boss_phase) % patterns.size()]
+                boss_move_count += 1
+                boss_target_x = hero.x
+                boss_telegraph = 0.93 - float(boss_phase) * 0.12
+                boss_cooldown = 2.8 - float(boss_phase) * 0.34
+                play_sfx(sfx_warning)
+            elif boss_charge_time <= 0.0:
+                var distance: float = hero.x - enemy_x
+                if absf(distance) > 150.0:
+                    enemy_x += signf(distance) * (47.0 + boss_phase * 18.0) * delta
+                    enemy_x = clampf(enemy_x, 345.0, 865.0)
+    for i in range(boss_shockwaves.size() - 1, -1, -1):
+        var wave: Vector2 = boss_shockwaves[i]
+        wave.x += wave.y * delta
+        boss_shockwaves[i] = wave
+        if absf(hero.x - wave.x) < 22.0 and hero.y > FLOOR - 65.0:
+            apply_damage(wave.x)
+        if wave.x < 0.0 or wave.x > W:
+            boss_shockwaves.remove_at(i)
+
+func boss_fire_spread(count: int, vertical_step: float = 17.0) -> void:
+    var direction: float = -1.0 if hero.x < enemy_x else 1.0
+    for i in range(count):
+        enemy_projectiles.append(Vector2(enemy_x + direction * 49.0, FLOOR - 48.0 - float(i) * vertical_step))
+        projectile_directions.append(direction)
+
+func execute_guardian_attack() -> void:
+    boss_attack_kind = boss_action
+    boss_attack_fx = 0.52 + float(boss_phase) * 0.12
+    play_sfx(sfx_zap)
+    match boss_action:
+        "spider_web":
+            boss_traps.append(Vector2(boss_target_x, 3.3))
+            boss_traps.append(Vector2(clampf(boss_target_x + 92.0, 50.0, 910.0), 2.7))
+        "spider_leap":
+            enemy_x = clampf(boss_target_x + (90.0 if enemy_x < hero.x else -90.0), 320.0, 865.0)
+            boss_shockwaves.append(Vector2(enemy_x, -260.0))
+            boss_shockwaves.append(Vector2(enemy_x, 260.0))
+        "spider_venom": boss_fire_spread(3 + boss_phase, 24.0)
+        "spider_swarm":
+            for i in range(4 + boss_phase):
+                boss_mines.append(Vector2(135.0 + float(i) * 137.0, 1.5))
+        "dog_dash":
+            boss_charge_dir = signf(hero.x - enemy_x)
+            boss_charge_time = 0.65
+        "dog_missiles": boss_fire_spread(5 + boss_phase, 21.0)
+        "dog_mines":
+            for i in range(4 + boss_phase):
+                boss_mines.append(Vector2(150.0 + float(i) * 145.0, 1.0 + float(i % 2) * 0.35))
+        "dog_burst":
+            boss_shockwaves.append(Vector2(enemy_x, -430.0))
+            boss_shockwaves.append(Vector2(enemy_x, 430.0))
+        "jelly_orbs": boss_fire_spread(6 + boss_phase, 26.0)
+        "jelly_laser":
+            if absf(hero.x - boss_target_x) < 55.0:
+                apply_damage(boss_target_x)
+        "jelly_storm":
+            for i in range(5):
+                boss_mines.append(Vector2(110.0 + float(i) * 178.0, 0.9 + float(i % 2) * 0.35))
+        "jelly_pulse":
+            if absf(hero.x - enemy_x) < 225.0:
+                apply_damage(enemy_x)
+        "crab_claw":
+            if absf(hero.x - enemy_x) < 185.0 and hero.y > FLOOR - 120.0:
+                apply_damage(enemy_x)
+        "crab_wave":
+            for side in [-1.0, 1.0]:
+                boss_shockwaves.append(Vector2(enemy_x, side * (300.0 + boss_phase * 75.0)))
+                boss_shockwaves.append(Vector2(enemy_x + side * 70.0, side * 200.0))
+        "crab_water": boss_fire_spread(4 + boss_phase, 11.0)
+        "crab_guard":
+            boss_stun = 0.45
+            boss_shockwaves.append(Vector2(enemy_x, -190.0))
+            boss_shockwaves.append(Vector2(enemy_x, 190.0))
+        "mantis_slash":
+            if absf(hero.x - enemy_x) < 210.0 and hero.y > FLOOR - 150.0:
+                apply_damage(enemy_x)
+        "mantis_lunge":
+            boss_charge_dir = signf(hero.x - enemy_x)
+            boss_charge_time = 0.48
+        "mantis_blades": boss_fire_spread(7 + boss_phase, 15.0)
+        "mantis_shadow":
+            enemy_x = clampf(boss_target_x + (75.0 if enemy_x < hero.x else -75.0), 280.0, 880.0)
+            if absf(hero.x - enemy_x) < 105.0:
+                apply_damage(enemy_x)
+    boss_action = "idle"
+
+func hero_is_grounded() -> bool:
+    if hero.y >= FLOOR - 1.5: return true
+    for ledge in platforms:
+        if absf(hero.y - ledge.position.y) < 2.0 and hero.x >= ledge.position.x - 8.0 and hero.x <= ledge.end.x + 8.0:
+            return true
+    return false
+
+func damage_enemy(amount: int) -> void:
+    if not enemy_alive: return
+    play_sfx(sfx_hit)
+    enemy_hp -= amount
+    enemy_stagger = 0.16 if not boss_active else 0.07
+    if not boss_active:
+        enemy_attack_timer = 0.0
+        projectile_pending = false
+        enemy_strike_pending = false
+        enemy_recovery = 0.28
+    enemy_last_hit = elapsed
+    damage_numbers.append({"x": enemy_x, "y": FLOOR - 120.0, "t": 0.75, "text": "-%d" % amount})
+    for i in range(5):
+        debris_particles.append({"p": Vector2(enemy_x, FLOOR - 55.0), "v": Vector2(rng.randf_range(-95, 95), rng.randf_range(-145, -40)), "t": rng.randf_range(0.25, 0.65)})
+    hit_fx = 0.25
+    enemy_flash = 0.2
+    if boss_active: boss_flash = 0.23
+    if enemy_hp <= 0:
+        if boss_active and room == BOSS_ROOMS[4] and not final_phase_started:
+            final_phase_started = true
+            enemy_hp = 14
+            if not earned_boss_rewards.has(4): earned_boss_rewards.append(4)
+            begin_boss_cutscene(4)
+            return
+        enemy_hp = 0
+        enemy_alive = false
+        kills += 1
+        while best_room_times.size() <= room: best_room_times.append(0.0)
+        if best_room_times[room] <= 0.0 or room_time < best_room_times[room]: best_room_times[room] = room_time
+        enemy_projectiles.clear()
+        projectile_directions.clear()
+        boss_shockwaves.clear()
+        boss_mines.clear()
+        defeat_fx = 0.55
+        defeat_x = enemy_x
+        enemy_death_time = 0.55
+        death_x = enemy_x
+        death_kind = CombatVisuals.BOSS_ROWS[boss_identity()] if boss_active else enemy_type % 5
+        death_direction = -1.0 if hero.x < enemy_x else 1.0
+        death_is_boss = boss_active
+        scrap += 8 if boss_active else 1
+        if not defeated_rooms.has(room): defeated_rooms.append(room)
+        if boss_active:
+            var reward_idx := BOSS_ROOMS.find(room)
+            if reward_idx >= 0 and not earned_boss_rewards.has(reward_idx):
+                earned_boss_rewards.append(reward_idx)
+                med_potions += 2
+                notice_text = "БОСС ПОВЕРЖЕН: %s" % BOSS_REWARDS[reward_idx]
+                notice_time = 4.0
+                begin_boss_cutscene(reward_idx)
+        elif room % 7 == 0: med_potions += 1
+        save_game()
+
+func hit_turret(index: int, damage: int) -> void:
+    if index < 0 or index >= turrets.size(): return
+    var turret: Dictionary = turrets[index]
+    turret["hp"] = int(turret["hp"]) - damage
+    turret["flash"] = 0.22
+    damage_numbers.append({"x": float(turret["x"]), "y": FLOOR - 115.0, "t": 0.65, "text": "-%d" % damage})
+    if int(turret["hp"]) <= 0:
+        scrap += 1
+        defeat_fx = 0.55
+        defeat_x = float(turret["x"])
+        turrets.remove_at(index)
+        save_game()
+    else:
+        turrets[index] = turret
+
+func use_dash() -> void:
+    if upgrades < 3 or dash_cooldown > 0.0 or paused: return
+    dash_time = 0.18
+    for i in range(5):
+        footstep_fx.append({"p": Vector2(hero.x - facing * i * 7, hero.y), "t": 0.18 + i * 0.04})
+    dash_cooldown = 1.05
+    invulnerable = maxf(invulnerable, 0.2)
+
+func use_repair() -> void:
+    if paused or repair_kits <= 0 or health >= max_health(): return
+    play_sfx(sfx_repair)
+    repair_kits -= 1
+    health = mini(max_health(), health + 40)
+    pulse_fx = 0.45
+    notice_text = "РЕМОНТ: +2 ЗДОРОВЬЯ"
+    notice_time = 1.6
+    save_game()
+
+func use_mine() -> void:
+    if paused or upgrades < 3 or mine_cooldown > 0.0: return
+    play_sfx(sfx_shield)
+    mine_cooldown = 5.8
+    player_mines.append({"x": clampf(hero.x + facing * 75.0, 75.0, 890.0), "timer": 1.05})
+
+func update_level_systems(delta: float) -> void:
+    for i in range(loot_items.size() - 1, -1, -1):
+        var item: Dictionary = loot_items[i]
+        if hero.distance_to(Vector2(float(item["x"]), float(item["y"]))) < 67.0:
+            var identifier: String = str(item["id"])
+            looted_ids.append(identifier)
+            loot_items.remove_at(i)
+            scrap += 1
+            pickup_streak += 1
+            pickup_streak_timer = 5.0
+            if pickup_streak >= 3:
+                pickup_streak = 0
+            play_sfx(sfx_pickup)
+            if scrap % 5 == 0:
+                repair_kits = mini(5, repair_kits + 1)
+                notice_text = "5 ДЕТАЛЕЙ: +1 РЕМОНТ"
+            else:
+                notice_text = "НАЙДЕНА ДЕТАЛЬ"
+            notice_time = 1.25
+            save_game()
+    for hazard in hazards:
+        var phase := fposmod(elapsed + float(hazard["phase"]), 3.6)
+        if phase > 0.7 and phase < 1.75 and absf(hero.x - float(hazard["x"])) < 24.0 and hero.y > FLOOR - 40.0:
+            apply_damage(float(hazard["x"]))
+    for i in range(turrets.size() - 1, -1, -1):
+        var turret: Dictionary = turrets[i]
+        turret["timer"] = float(turret["timer"]) - delta
+        turret["flash"] = maxf(0.0, float(turret["flash"]) - delta)
+        if float(turret["timer"]) <= 0.0 and absf(hero.x - float(turret["x"])) < 540.0:
+            turret["timer"] = 2.4 + float(i) * 0.4
+            var direction := 1.0 if hero.x > float(turret["x"]) else -1.0
+            enemy_projectiles.append(Vector2(float(turret["x"]), FLOOR - 66.0))
+            projectile_directions.append(direction)
+        turrets[i] = turret
+    for i in range(player_mines.size() - 1, -1, -1):
+        var placed: Dictionary = player_mines[i]
+        placed["timer"] = float(placed["timer"]) - delta
+        var mx := float(placed["x"])
+        if float(placed["timer"]) <= 0.0 or (enemy_alive and absf(enemy_x - mx) < 42.0):
+            play_sfx(sfx_zap)
+            mine_fx.append(Vector2(mx, 0.45))
+            if enemy_alive and absf(enemy_x - mx) < 120.0:
+                damage_enemy(3)
+                if boss_active: boss_stun = 0.4
+            for t in range(turrets.size() - 1, -1, -1):
+                if absf(float(turrets[t]["x"]) - mx) < 125.0: hit_turret(t, 3)
+            player_mines.remove_at(i)
+        else:
+            player_mines[i] = placed
+
+func draw_world_features() -> void:
+    # Checkpoint beacon, activated by reaching the middle of the sector.
+    draw_rect(Rect2(455, FLOOR - 35, 28, 35), Color("3b4a57"))
+    draw_circle(Vector2(469, FLOOR - 39), 10.0, Color("64e6be") if checkpoint_active else Color("6a7a86"))
+    if checkpoint_active: draw_arc(Vector2(469, FLOOR - 39), 19.0 + sin(elapsed * 4.0) * 3.0, 0, TAU, 24, Color("64e6be", 0.5), 2)
+    for ledge in platforms:
+        draw_rect(Rect2(ledge.position.x, ledge.position.y - 1.0, ledge.size.x, 13), Color("17212b"))
+        draw_rect(Rect2(ledge.position.x, ledge.position.y, ledge.size.x, 4), Color("b7a27c"))
+        for k in range(5):
+            draw_circle(Vector2(ledge.position.x + 14 + k * (ledge.size.x - 27) / 4.0, ledge.position.y + 8), 1.8, Color("91a5aa"))
+        for s in [17.0, ledge.size.x - 17.0]:
+            draw_line(ledge.position + Vector2(s, 13), Vector2(ledge.position.x + s + 12, FLOOR), Color("26303b"), 4.0)
+    for item in loot_items:
+        var pos := Vector2(float(item["x"]), float(item["y"]) + sin(elapsed * 3.0 + float(item["x"])) * 5.0)
+        draw_circle(pos, 18, Color(1.0, 0.65, 0.2, 0.12))
+        draw_arc(pos, 9, 0, TAU, 14, Color("f8c67b"), 3)
+        for k in range(6):
+            var dir := Vector2(cos(float(k) * TAU / 6.0), sin(float(k) * TAU / 6.0))
+            draw_line(pos + dir * 8, pos + dir * 13, Color("f8c67b"), 2)
+        draw_circle(pos, 3, Color("d2f4ff"))
+    for hazard in hazards:
+        var hx := float(hazard["x"])
+        var phase := fposmod(elapsed + float(hazard["phase"]), 3.6)
+        var active := phase > 0.7 and phase < 1.75
+        draw_rect(Rect2(hx - 26, FLOOR - 6, 52, 11), Color("333d47"))
+        for k in range(3): draw_line(Vector2(hx - 15 + k * 15, FLOOR - 5), Vector2(hx - 15 + k * 15, FLOOR + 5), Color("818b95"), 3)
+        if active:
+            var hazard_color := Color("8ae7ff") if int(hazard["kind"]) != 1 else Color("ffab6a")
+            for k in range(4):
+                var dx := sin(elapsed * 18 + k * 2.2) * (7 + k * 4)
+                draw_line(Vector2(hx + dx, FLOOR - 6), Vector2(hx + dx * 1.5, FLOOR - 18 - (k % 2) * 16), hazard_color, 3)
+        else:
+            draw_circle(Vector2(hx, FLOOR - 4), 5, Color("ffb977") if phase > 0.45 and phase < 0.70 else Color("596b77"))
+    for turret in turrets:
+        var tx := float(turret["x"])
+        draw_line(Vector2(tx, FLOOR - 45), Vector2(tx, FLOOR - 8), Color("758994"), 9)
+        draw_rect(Rect2(tx - 18, FLOOR - 87, 36, 40), Color("394754"))
+        draw_circle(Vector2(tx, FLOOR - 67), 11, Color("ff8360") if float(turret["flash"]) > 0.0 else Color("6cd8f3"))
+        draw_line(Vector2(tx - 26, FLOOR - 70), Vector2(tx + 26, FLOOR - 70), Color("b0c4c8"), 6)
+        draw_rect(Rect2(tx - 20, FLOOR - 98, 40 * float(turret["hp"]) / 2.0, 4), Color("f1a474"))
+    for mine in player_mines:
+        var mx := float(mine["x"])
+        draw_circle(Vector2(mx, FLOOR - 7), 15, Color("304a5e"))
+        draw_arc(Vector2(mx, FLOOR - 7), 17 + sin(elapsed * 13) * 3, 0, TAU, 18, Color("78d7ff"), 3)
+    for fx in mine_fx:
+        var radius := (0.45 - fx.y) * 260.0
+        draw_arc(Vector2(fx.x, FLOOR - 37), radius, 0, TAU, 48, Color("9de9ff", fx.y * 1.6), 6)
+
+func octagon_points(center: Vector2, radius: float, rotation: float = 0.0) -> PackedVector2Array:
+    var points := PackedVector2Array()
+    for i in range(8):
+        var angle := rotation + PI * 0.125 + float(i) * TAU / 8.0
+        points.append(center + Vector2(cos(angle), sin(angle)) * radius)
+    return points
+
+func draw_octagon(center: Vector2, radius: float, angle: float, col: Color, width: float = 3.0) -> void:
+    var poly := octagon_points(center, radius, angle)
+    poly.append(poly[0])
+    draw_polyline(poly, col, width, true)
+
+func draw_guardian() -> void:
+    boss_arena.draw(self)
+    var boss_idx: int = boss_identity()
+    var kind: int = CombatVisuals.BOSS_ROWS[boss_idx]
+    var boss_frame: int = 1 if int(elapsed * 5) % 2 else 0
+    if boss_telegraph > 0.0: boss_frame = 2
+    elif boss_attack_fx > 0.28 or boss_charge_time > 0.0: boss_frame = 3
+    elif boss_stun > 0.0: boss_frame = 0
+    var boss_center := Vector2(enemy_x, FLOOR - 105.0)
+    var direction := -1.0 if hero.x < enemy_x else 1.0
+    CombatVisuals.enemy(self, enemy_combat_atlas, kind, boss_frame, Vector2(enemy_x, FLOOR), elapsed, direction, true, enemy_flash, 1.0 if boss_telegraph > 0 else 0.0, clampf(boss_attack_fx / 0.75, 0, 1))
+    var glow: Color = [Color("fa5a52"), Color("edaa65"), Color("bd8cff"), Color("6ed5ff"), Color("a6ff72")][boss_idx]
+    if boss_telegraph > 0.0:
+        var blink: float = 0.35 + 0.3 * absf(sin(elapsed * 16.0))
+        var warning := Color(glow.r, glow.g, glow.b, blink)
+        if boss_action in ["spider_leap", "jelly_laser", "mantis_shadow"]:
+            draw_rect(Rect2(boss_target_x - 50.0, FLOOR - 200.0, 100.0, 197.0), warning)
+        elif boss_action in ["dog_dash", "mantis_lunge", "crab_claw", "mantis_slash"]:
+            draw_rect(Rect2(minf(enemy_x, hero.x), FLOOR - 104.0, maxf(12.0, absf(hero.x - enemy_x)), 100.0), warning)
+        elif boss_action in ["spider_web", "dog_mines", "jelly_storm", "spider_swarm"]:
+            for i in range(5):
+                draw_arc(Vector2(140.0 + float(i) * 160.0, FLOOR - 4.0), 40.0, PI, TAU, 20, warning, 4.0)
+        else:
+            draw_arc(boss_center, 107.0, 0.0, TAU, 40, warning, 5.0)
+        for i in range(4):
+            var a: float = elapsed * 3.0 + float(i) * TAU / 4.0
+            draw_circle(boss_center + Vector2(cos(a), sin(a)) * (72.0 + 8.0 * sin(elapsed * 9.0)), 5.0, glow)
+    if boss_attack_fx > 0.0:
+        var progress: float = 1.0 - boss_attack_fx / 0.75
+        var radius: float = 40.0 + 140.0 * clampf(progress, 0.0, 1.0)
+        draw_arc(boss_center, radius, -PI * 0.7, PI * 0.5, 35, Color(glow.r, glow.g, glow.b, boss_attack_fx), 7.0)
+        for i in range(9):
+            var a: float = float(i) * TAU / 9.0 + elapsed * 7.0
+            draw_circle(boss_center + Vector2(cos(a), sin(a)) * radius, 3.0 + boss_attack_fx * 5.0, glow)
+        if boss_attack_kind in ["jelly_laser", "spider_venom", "mantis_blades"]:
+            draw_line(boss_center, Vector2(boss_target_x, FLOOR - 30.0), Color(glow.r, glow.g, glow.b, boss_attack_fx * 0.85), 5.0)
+        elif boss_attack_kind in ["crab_claw", "mantis_slash"]:
+            draw_arc(boss_center, 125.0, -PI * 0.85, PI * 0.4, 28, glow, 9.0)
+    for wave in boss_shockwaves:
+        draw_arc(Vector2(wave.x, FLOOR - 7.0), 27.0, PI, TAU, 20, glow, 5.0)
+    for mine in boss_mines:
+        draw_arc(Vector2(mine.x, FLOOR - 3.0), 43.0, PI, TAU, 20, Color("ff9b61"), 5.0)
+    for trap in boss_traps:
+        draw_arc(Vector2(trap.x, FLOOR - 3.0), 39.0, PI, TAU, 20, Color("e9e9ef", clampf(trap.y / 3.0, 0.2, 1.0)), 4.0)
+    if boss_charge_time > 0.0:
+        for i in range(7):
+            draw_circle(Vector2(enemy_x - boss_charge_dir * (28.0 + float(i) * 16.0), FLOOR - 65.0), 8.0 - float(i) * 0.8, Color(glow.r, glow.g, glow.b, 0.6))
+    if boss_flash > 0.0:
+        draw_arc(boss_center, 100.0, 0.0, TAU, 40, Color("ffffff", boss_flash * 3.0), 6.0)
+
+func draw_ellipse_custom(center: Vector2, radii: Vector2, color: Color) -> void:
+    var pts := PackedVector2Array()
+    for i in range(49):
+        var a := TAU * float(i) / 48.0
+        pts.append(center + Vector2(cos(a) * radii.x, sin(a) * radii.y))
+    draw_colored_polygon(pts, color)
+
+func txt(s: String, p: Vector2, size: int = 21, color: Color = Color.WHITE) -> void:
+    draw_string(ThemeDB.fallback_font, p, s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+
+func _draw() -> void:
+    if mode == "menu":
+        draw_texture_rect(menu_art, Rect2(0, 0, W, H), false)
+        draw_rect(Rect2(0, 0, 405, H), Color(0.012, 0.025, 0.041, 0.45))
+        for k in range(15):
+            var xx := float(k) * 83.0 + 20.0
+            draw_line(Vector2(xx, 0), Vector2(xx - 80, H), Color(0.23, 0.38, 0.47, 0.12), 1.0)
+        draw_rect(Rect2(36, 35, 9, 100), Color("edaa69"))
+        txt("МЁРТВЫЙ", Vector2(66, 92), 48, Color("e8edf0"))
+        txt("ЦЕХ", Vector2(66, 144), 48, Color("f0ae74"))
+        txt("ALPHA 3.5  /  ЧЕЛОВЕК И МАШИНА", Vector2(68, 174), 15, Color("90b3c7"))
+        var labels := ["НОВАЯ ИГРА", "ПРОДОЛЖИТЬ", "НАСТРОЙКИ", "СОЗДАТЕЛИ", "ВЫХОД"]
+        for i in range(menu_buttons.size()):
+            var rect: Rect2 = menu_buttons[i]
+            var active := i == menu_selection
+            draw_rect(rect, Color(0.11, 0.21, 0.29, 0.94) if active else Color(0.035, 0.085, 0.12, 0.88))
+            draw_rect(rect, Color("f0ad71") if active else Color("3b6071"), false, 2.0)
+            if active: draw_rect(Rect2(rect.position, Vector2(5, rect.size.y)), Color("f0ad71"))
+            txt(labels[i], rect.position + Vector2(21, 33), 20, Color("ffffff") if active else Color("b3c5ce"))
+            txt("%02d" % (i + 1), rect.position + Vector2(238, 32), 16, Color("e9a774") if active else Color("5c7885"))
+        return
+    if mode == "settings" or mode == "credits":
+        draw_rect(Rect2(0, 0, W, H), Color("0d1923"))
+        draw_rect(Rect2(190, 85, 590, 370), Color("152c3a"))
+        draw_rect(Rect2(190, 85, 590, 370), Color("5c8291"), false, 2.0)
+        if mode == "settings":
+            txt("НАСТРОЙКИ", Vector2(232, 145), 34, Color("f0ad71"))
+            txt("A / D — ДВИЖЕНИЕ   SPACE — ПРЫЖОК", Vector2(232, 199), 18)
+            txt("J — УДАР   Q — ЩИТ   E — ИМПУЛЬС", Vector2(232, 233), 18)
+            txt("F — МИНА   K — РЫВОК   TAB — КАРТА", Vector2(232, 267), 18)
+            draw_rect(Rect2(225, 322, 245, 48), Color("25495a"))
+            draw_rect(Rect2(490, 322, 235, 48), Color("25495a"))
+            txt("СЛОЖНОСТЬ: %s" % ["ЛЕГКО", "НОРМА", "СЛОЖНО"][difficulty], Vector2(236, 353), 16)
+            txt("ПОДСКАЗКИ: %s" % ["ВЫКЛ", "ВКЛ"][int(tutorial_enabled)], Vector2(503, 353), 16)
+        else:
+            txt("СОЗДАТЕЛИ", Vector2(232, 145), 34, Color("f0ad71"))
+            txt("МЁРТВЫЙ ЦЕХ  /  ИГРОВОЙ ПРОТОТИП", Vector2(232, 210), 21)
+        txt("КОСНИСЬ ВНЕ КНОПОК ДЛЯ ВОЗВРАТА", Vector2(230, 416), 16, Color("9db8c6"))
+        return
+    if mode == "cutscene" or mode == "ending":
+        draw_story_scene()
+        return
+    # Layered backdrop with animated dark overlay, parallax silhouettes, moving foreground.
+    if camera_shake_enabled and screen_shake > 0.0:
+        draw_set_transform(Vector2(sin(elapsed * 75.0) * screen_shake * 4.0, cos(elapsed * 62.0) * screen_shake * 3.0))
+    Backdrops.draw(self, sector_index(), room, elapsed)
+    for s in sparks:
+        draw_line(s, s + Vector2(sin(elapsed * 9.0 + s.x) * 9, 11), Color("7defff"), 2.0)
+    # Location label follows the same ten-room grouping as the scenery.
+    var zone_accent: Color = Backdrops.ACCENTS[sector_index()]
+    draw_rect(Rect2(698, 157, 191, 30), Color(0.02, 0.04, 0.07, 0.72))
+    txt("УРОВЕНЬ %02d" % (room + 1), Vector2(722, 179), 17, zone_accent)
+    # Raised steel platforms, timed environmental hazards and collectible modules.
+    draw_world_features()
+    # The walkable surface is the painted bridge itself, not a second grey floor.
+    # Thin highlights make its collision plane legible without obscuring the art.
+    draw_line(Vector2(0, FLOOR + 2), Vector2(W, FLOOR + 2), Color(0.94, 0.68, 0.39, 0.32), 2.0)
+    # Sparse foreground atmosphere; controls sit in a separate translucent footer.
+    draw_rect(Rect2(0, 425, W, 115), Color(0.015, 0.025, 0.04, 0.84))
+    # Separately rendered enemy sprite, not painted onto the background.
+    if enemy_alive and boss_active:
+        draw_guardian()
+    elif enemy_alive:
+        var frame := 0
+        if enemy_state in ["chase", "patrol"]: frame = int(enemy_anim * (10.0 if enemy_state == "chase" else 4.0)) % 2
+        elif enemy_state == "windup": frame = 2
+        elif enemy_state == "strike": frame = 3
+        var windup := clampf(1.0 - enemy_attack_timer / enemy_attack_duration, 0, 1) if enemy_state == "windup" else 0.0
+        CombatVisuals.enemy(self, enemy_combat_atlas, enemy_type % 5, frame, Vector2(enemy_x, FLOOR), elapsed, enemy_direction, false, enemy_flash, windup, enemy_strike_fx / 0.20)
+        if enemy_state == "windup":
+            var ranged := enemy_type % 5 == 2
+            var start_x := enemy_x if enemy_direction > 0 else enemy_x - (230 if ranged else 104)
+            draw_rect(Rect2(start_x, FLOOR - 8, 230 if ranged else 104, 5), Color(1.0, 0.64, 0.3, 0.18 + windup * 0.35))
+        if enemy_enraged:
+            draw_arc(Vector2(enemy_x, FLOOR - 45), 55, 0, TAU, 32, Color("ff6557", 0.22 + sin(elapsed * 8) * 0.08), 2)
+        draw_rect(Rect2(enemy_x - 25, FLOOR - 87, 50, 5), Color("242b32"))
+        draw_rect(Rect2(enemy_x - 25, FLOOR - 87, 50.0 * float(enemy_hp) / float(4 + int(room / 20) + (difficulty - 1)), 5), Color("ef7950"))
+    # Draw all projectiles, including turret fire and boss projectiles.
+    for i in range(enemy_projectiles.size()):
+        var projectile: Vector2 = enemy_projectiles[i]
+        var direction: float = projectile_directions[i]
+        draw_line(projectile - Vector2(direction * 21, 0), projectile, Color("74cce9", 0.4), 5, true)
+        draw_circle(projectile, 7, Color("65bedb"))
+        draw_circle(projectile, 3, Color("efffff"))
+    CombatVisuals.impact(self, impact_pos, impact_time, float(attack_facing), combo_step == 2)
+    if enemy_death_time > 0.0:
+        CombatVisuals.enemy(self, enemy_combat_atlas, death_kind, 0, Vector2(death_x, FLOOR), elapsed, death_direction, death_is_boss, 0.0, 0.0, 0.0, enemy_death_time)
+    if defeat_fx > 0.0:
+        for i in range(12):
+            var a := TAU * float(i) / 12.0
+            var r := (0.55 - defeat_fx) * 125.0
+            draw_circle(Vector2(defeat_x, FLOOR - 29) + Vector2(cos(a), sin(a)) * r, 3.0, Color(0.3, 0.85, 1.0, defeat_fx))
+    # Reference-based survivor: human before the first implant, cyborg afterward.
+    if pulse_fx > 0.0:
+        draw_arc(hero + Vector2(0, -48), 205.0 * (1.0 - pulse_fx / 0.45) + 14.0, 0.0, TAU, 64, Color(0.3, 0.82, 1.0, pulse_fx * 1.7), 7.0)
+    if shield_time > 0.0:
+        draw_arc(hero + Vector2(0, -54), 55.0, 0.0, TAU, 48, Color(0.35, 0.85, 1.0, 0.6 + sin(elapsed * 12.0) * 0.2), 4.0)
+    if invulnerable <= 0.0 or int(elapsed * 14.0) % 2 == 0:
+        # Eight deliberate poses with body compression and follow-through.
+        var grounded: bool = hero_is_grounded()
+        var moving: bool = absf(vel.x) > 12.0
+        var bob: float = sin(hero_step * 2.5) * 1.6 if moving and grounded else sin(elapsed * 2.5) * 0.6
+        var progress := clampf(1.0 - attack_time / attack_duration, 0.0, 1.0)
+        var pose: int = 0
+        if hero_hurt_time > 0.0:
+            pose = 7
+        elif attack_time > 0.0:
+            pose = 3 if progress < 0.36 else 4 if progress < 0.62 else 5
+        elif not grounded:
+            pose = 6
+        elif moving or dash_time > 0.0:
+            pose = 1 + posmod(int(hero_step * (1.4 if dash_time > 0 else 1.0)), 2)
+        var cell := Vector2(float(survivor_poses.get_width()) / 8.0, float(survivor_poses.get_height()) / 2.0)
+        var model_row: int = 0
+        var squash := hero_land_time / 0.16 * 0.09
+        var lean := clampf(vel.x / 275.0, -1, 1) * 0.025 if attack_time <= 0 else 0.0
+        var combat_facing: int = attack_facing if attack_time > 0 else facing
+        draw_set_transform(Vector2(hero.x, hero.y), lean, Vector2(float(combat_facing) * (1.0 + squash), 1.0 - squash))
+        draw_texture_rect_region(survivor_poses, Rect2(-51, -138 + bob, 102, 138), Rect2(Vector2(pose * cell.x, model_row * cell.y), cell))
+        # Each module reveals only its own area of the cyborg pose.
+        var pieces := [Rect2(0.0, 0.30, 0.42, 0.47), Rect2(0.32, 0.0, 0.48, 0.28), Rect2(0.0, 0.68, 1.0, 0.32), Rect2(0.0, 0.28, 1.0, 0.40), Rect2(0.25, 0.18, 0.55, 0.20)]
+        for part in range(mini(upgrades, pieces.size())):
+            var piece: Rect2 = pieces[part]
+            var destination := Rect2(-51 + 102 * piece.position.x, -138 + bob + 138 * piece.position.y, 102 * piece.size.x, 138 * piece.size.y)
+            var source := Rect2(pose * cell.x + piece.position.x * cell.x, cell.y + piece.position.y * cell.y, piece.size.x * cell.x, piece.size.y * cell.y)
+            draw_texture_rect_region(survivor_poses, destination, source)
+
+        # Octagon weapon: articulated handle and eight-faceted rotating head.
+        var angle := 0.78
+        if attack_time > 0.0:
+            if progress < 0.36:
+                angle = lerpf(0.78, -1.9, smoothstep(0.0, 0.36, progress))
+            elif progress < 0.62:
+                angle = lerpf(-1.9, 1.55, smoothstep(0.36, 0.62, progress))
+            else:
+                angle = lerpf(1.55, 0.78, smoothstep(0.62, 1.0, progress))
+            if combo_step == 1: angle = -angle
+            elif combo_step == 2: angle += progress * TAU
+        var grip := Vector2(18, -65 + bob)
+        var head := grip + Vector2(cos(angle) * 46.0, sin(angle) * 46.0)
+        draw_line(grip, head, Color("142232"), 10)
+        draw_line(grip, head, Color("b9c8d2"), 6)
+        draw_circle(grip, 7, Color("65768a"))
+        draw_line(grip + Vector2(-3, 2), grip + Vector2(5, -3), Color("b17b55"), 4)
+        var shaft := (head - grip).normalized()
+        var side := Vector2(-shaft.y, shaft.x)
+        draw_line(head - side * 8, head + side * 8, Color("b7d6e0"), 7)
+        draw_line(head - side * 8, head - side * 8 + shaft * 12, Color("b7d6e0"), 6)
+        draw_line(head + side * 8, head + side * 8 + shaft * 12, Color("b7d6e0"), 6)
+        if attack_time > 0.0 and progress >= 0.30 and progress <= 0.75:
+            var arc_alpha := sin((progress - 0.30) / 0.45 * PI)
+            draw_arc(grip, 47, angle - 0.8, angle + 0.4, 16, Color(1.0, 0.72, 0.37, arc_alpha), 5)
+            draw_octagon(head, 21.0 + progress * 8.0, elapsed * 1.3, Color(1.0, 0.62, 0.23, arc_alpha * 0.55), 2.8)
+        draw_set_transform(Vector2.ZERO)
+        if attack_time > 0.0 and progress >= 0.36 and progress <= 0.62:
+            draw_arc(hero + Vector2(attack_facing * 24, -42), 37, -1.2 if facing > 0 else 1.9, 1.2 if facing > 0 else 4.3, 25, Color("f3d7a6"), 4)
+    if octagon_burst > 0.0:
+        var burst_progress := 1.0 - octagon_burst / 0.30
+        var burst_radius := (38.0 + burst_progress * 92.0) * octagon_burst_strength
+        var burst_col := Color(1.0, 0.59, 0.22, (1.0 - burst_progress) * 0.93)
+        draw_octagon(hero + Vector2(0, -52), burst_radius, elapsed * 1.8, burst_col, 5.5)
+        draw_octagon(hero + Vector2(0, -52), burst_radius * 0.72, -elapsed * 1.8, Color(0.48, 0.88, 1.0, (1.0 - burst_progress) * 0.5), 2.5)
+    # Animated dust footprints, hit fragments, numbers and dash echoes.
+    for footprint in footstep_fx:
+        var fp: Vector2 = footprint["p"]
+        draw_circle(fp + Vector2(0, -4), 7.0 * float(footprint["t"]) / 0.3, Color(0.7, 0.77, 0.8, float(footprint["t"]) * 0.5))
+    for dp in debris_particles:
+        draw_circle(dp["p"], 2.0 + float(dp["t"]) * 2.0, Color("ffd1a2", minf(1.0, float(dp["t"]) * 2.0)))
+    for i in range(hero_trail.size()):
+        var t := float(i + 1) / float(hero_trail.size() + 1)
+        draw_circle(hero_trail[i] + Vector2(0, -50), 13.0 * t, Color(0.3, 0.8, 1.0, 0.18 * t))
+    for dn in damage_numbers:
+        txt(str(dn["text"]), Vector2(float(dn["x"]) - 15, float(dn["y"])), 17, Color("ffe0aa", minf(1.0, float(dn["t"]) * 2.0)))
+    if parry_window > 0.0:
+        draw_arc(hero + Vector2(0, -55), 49, -PI * 0.85, PI * 0.85, 32, Color("fce49c"), 6)
+    # Basement visibility: a small light around the player until eyes are activated.
+    if sector_index() == 2 and vision_time <= 0.0:
+        var radius := 105.0
+        var left_edge := clampf(hero.x - radius, 0, W)
+        var right_edge := clampf(hero.x + radius, 0, W)
+        var top_edge := clampf(hero.y - 180.0, 0, 425)
+        var bottom_edge := clampf(hero.y + 35.0, 0, 425)
+        var darkness := Color(0.005, 0.01, 0.02, 0.96)
+        draw_rect(Rect2(0, 0, W, top_edge), darkness)
+        draw_rect(Rect2(0, bottom_edge, W, 425 - bottom_edge), darkness)
+        draw_rect(Rect2(0, top_edge, left_edge, bottom_edge - top_edge), darkness)
+        draw_rect(Rect2(right_edge, top_edge, W - right_edge, bottom_edge - top_edge), darkness)
+        draw_rect(Rect2(left_edge, top_edge, right_edge-left_edge, bottom_edge-top_edge), Color(0, 0, 0, 0.35))
+    # Keep the HUD steady even when the world shakes.
+    draw_set_transform(Vector2.ZERO)
+    # Health is a continuous percentage relative to the current maximum.
+    draw_rect(Rect2(14, 12, 290, 69), Color("111d29", 0.9))
+    draw_rect(Rect2(14, 12, 290, 69), Color("9f7b5d"), false, 2)
+    txt("ЗДОРОВЬЕ", Vector2(29, 34), 14, Color("efd4ba"))
+    draw_ui_bar(Rect2(30, 44, 188, 12), float(health) / max_health(), Color("d9675b"), "")
+    txt("%d%%" % int(round(100.0 * health / max_health())), Vector2(229, 56), 14, Color("f1e4d5"))
+    txt("%s  •  %02d" % [NAMES[sector_index()], room + 1], Vector2(29, 75), 13, Color("a9c3c9"))
+    # Separate small utility buttons leave the middle of the screen unobstructed.
+    draw_texture_rect(ui_sprites["inventory"], Rect2(689, 16, 47, 47), false, Color(0.78, 0.8, 0.82, 0.86))
+    draw_texture_rect(ui_sprites["quest"], Rect2(741, 16, 47, 47), false, Color(0.78, 0.8, 0.82, 0.86))
+    draw_minimap(Vector2(792, 16))
+    draw_rect(Rect2(921, 16, 36, 48), Color(0.07, 0.09, 0.12, 0.76))
+    draw_rect(Rect2(921, 16, 36, 48), Color("a17b59"), false, 1.5)
+    txt("II", Vector2(929, 49), 20)
+    if boss_active and enemy_alive:
+        draw_rect(Rect2(280, 105, 410, 41), Color(0.06, 0.025, 0.025, 0.83))
+        txt("БОСС: %s" % NEW_ROBOT_NAMES[BOSS_MODEL_IDS[maxi(0, BOSS_ROOMS.find(room))]], Vector2(296, 123), 14, Color("f5ad8b"))
+        draw_ui_bar(Rect2(364, 117, 303, 14), float(enemy_hp) / float(24 + int(room / 10) + (difficulty - 1) * 5), Color("d96755"), "")
+    if not enemy_alive and turrets.is_empty():
+        txt("ПРОХОД ОТКРЫТ →", Vector2(739, 105), 16, Color("a6e6c3"))
+        draw_rect(Rect2(917, 235, 20, 100), Color(0.2, 0.85, 0.57, 0.35))
+    if room_intro_time > 0.0 and not paused and tutorial_enabled:
+        draw_rect(Rect2(339, 154, 295, 37), Color(0.02, 0.07, 0.10, 0.72))
+        txt("СЕКТОР %d / 50 — %s" % [room + 1, NAMES[sector_index()]], Vector2(350, 179), 15, Color("ffd09a"))
+    if notice_time > 0.0:
+        draw_rect(Rect2(294, 340, 370, 35), Color(0.02, 0.10, 0.14, 0.83))
+        txt(notice_text, Vector2(302, 364), 15, Color("b5efff"))
+    # Consistent 2-row control grid. No control overlaps a neighbor.
+    draw_circle(PAD_CENTER, 78, Color(0.035, 0.045, 0.058, 0.25))
+    draw_arc(PAD_CENTER, 78, 0.0, TAU, 48, Color(0.66, 0.65, 0.63, 0.43), 2.0)
+    draw_circle(PAD_CENTER, 32, Color(0.20, 0.23, 0.28, 0.40))
+    button(PAD_LEFT, 38, "LEFT", true)
+    button(PAD_RIGHT, 38, "RIGHT", true)
+    # Quick items: one baseline with identical spacing and hit areas.
+    button(QUICK_HP, 26, "ЗЕЛЬЕ", med_potions > 0, -1.0, med_potions)
+    button(QUICK_REPAIR, 26, "РЕМОНТ", repair_kits > 0 and health < max_health(), -1.0, repair_kits)
+    button(QUICK_PARRY, 26, "ПАРИРОВАТЬ", parry_cooldown <= 0.0, parry_cooldown)
+    # Skills aligned on fixed columns. Jump and attack share a vertical axis.
+    button(SKILL_SHIELD, 30, "ЩИТ", true, shield_cooldown)
+    button(SKILL_DASH, 30, "РЫВОК", upgrades >= 3, dash_cooldown)
+    button(SKILL_PULSE, 30, "ЗРЕНИЕ", upgrades >= 2, vision_cooldown)
+    button(SKILL_MINE, 30, "МИНА", upgrades >= 3, mine_cooldown)
+    button(ACTION_JUMP, 41, "ПРЫЖОК", true)
+    button(ACTION_ATTACK, 47, "ОКТАГОН", true, attack_cooldown)
+    if map_visible:
+        draw_world_map()
+    if inventory_visible:
+        draw_inventory()
+    if paused:
+        draw_rect(Rect2(0, 0, W, H), Color(0.0, 0.01, 0.02, 0.63))
+        draw_rect(Rect2(275, 150, 410, 225), Color("122c3a"))
+        draw_rect(Rect2(275, 150, 410, 225), Color("88adbd"), false, 2.0)
+        txt("ПАУЗА", Vector2(416, 204), 34, Color("f0b27c"))
+        txt("КНОПКА II — ПРОДОЛЖИТЬ", Vector2(335, 250), 18)
+        draw_rect(Rect2(345, 270, 270, 70), Color("285567"))
+        draw_rect(Rect2(345, 270, 270, 70), Color("a8c9d7"), false, 2.0)
+        txt("СОХРАНИТЬ И В МЕНЮ", Vector2(370, 310), 19)
+        draw_rect(Rect2(891, 17, 60, 60), Color("285567"))
+        txt("II", Vector2(911, 57), 29)
+
+func draw_ui_bar(rect: Rect2, ratio: float, fill_color: Color, label: String) -> void:
+    draw_rect(rect, Color(0.15, 0.19, 0.24), true)
+    draw_rect(rect, Color("8ba3b4"), false, 1.5)
+    draw_rect(Rect2(rect.position, Vector2(rect.size.x * clampf(ratio, 0.0, 1.0), rect.size.y)), fill_color, true)
+    txt(label, rect.position + Vector2(-2, -4), 12, Color("cfe4ea"))
+
+func draw_minimap(origin: Vector2) -> void:
+    draw_rect(Rect2(origin.x - 7, origin.y - 7, 124, 83), Color(0.02, 0.05, 0.07, 0.92))
+    txt("КАРТА 10×5", origin + Vector2(2, 10), 12, Color("aee9ff"))
+    for i in range(WORLD_ROOMS):
+        if not explored_sectors.has(i) and i != room: continue
+        var loc := room_map_cell(i)
+        var xy := origin + Vector2(4 + loc.x * 10.5, 20 + loc.y * 9.0)
+        draw_rect(Rect2(xy, Vector2(8, 7)), Color("6edaff") if i == room else Color("b5a07a") if BOSS_ROOMS.has(i) else Color("5d8991"))
+
+func draw_button_icon(pos: Vector2, caption: String, enabled: bool) -> void:
+    var col := Color("d8e6ed") if enabled else Color("6d7a84")
+    match caption:
+        "LEFT":
+            draw_line(pos + Vector2(8, -11), pos + Vector2(-9, 0), col, 4)
+            draw_line(pos + Vector2(-9, 0), pos + Vector2(8, 11), col, 4)
+        "RIGHT":
+            draw_line(pos + Vector2(-8, -11), pos + Vector2(9, 0), col, 4)
+            draw_line(pos + Vector2(9, 0), pos + Vector2(-8, 11), col, 4)
+        "ПРЫЖОК":
+            draw_line(pos + Vector2(0, 14), pos + Vector2(0, -14), col, 4)
+            draw_line(pos + Vector2(0, -14), pos + Vector2(-10, -3), col, 4)
+            draw_line(pos + Vector2(0, -14), pos + Vector2(10, -3), col, 4)
+        "ОКТАГОН":
+            draw_octagon(pos, 14.0, PI * 0.125, col, 3.5)
+            draw_circle(pos, 4.0, Color("ffa65c") if enabled else col)
+            draw_line(pos + Vector2(-9, 15), pos + Vector2(-15, 19), col, 3)
+        "РЫВОК":
+            for i in range(3): draw_line(pos + Vector2(-12 + i * 7, -6), pos + Vector2(2 + i * 7, -6), col, 3)
+            draw_circle(pos + Vector2(10, 2), 5, col)
+        "ЩИТ":
+            draw_colored_polygon(PackedVector2Array([pos + Vector2(0, -13), pos + Vector2(12, -6), pos + Vector2(9, 10), pos + Vector2(0, 16), pos + Vector2(-9, 10), pos + Vector2(-12, -6)]), col)
+        "ЗРЕНИЕ":
+            draw_arc(pos, 13, PI * 0.15, PI * 0.85, 16, col, 3)
+            draw_arc(pos, 13, PI * 1.15, PI * 1.85, 16, col, 3)
+            draw_circle(pos, 4, col)
+        "ИМПУЛЬС":
+            draw_line(pos + Vector2(-6, -15), pos + Vector2(4, -2), col, 4)
+            draw_line(pos + Vector2(4, -2), pos + Vector2(-2, -2), col, 4)
+            draw_line(pos + Vector2(-2, -2), pos + Vector2(6, 15), col, 4)
+        "МИНА":
+            draw_circle(pos, 10, col)
+            for i in range(8):
+                var a := TAU * float(i) / 8.0
+                draw_line(pos + Vector2(cos(a), sin(a)) * 10, pos + Vector2(cos(a), sin(a)) * 15, col, 2)
+        "ЗЕЛЬЕ":
+            draw_circle(pos + Vector2(0, 2), 9, Color("c45c59") if enabled else col)
+            draw_rect(Rect2(pos.x - 5, pos.y - 12, 10, 6), col)
+        "ПАРИРОВАТЬ":
+            draw_arc(pos, 12, PI, TAU, 16, col, 3)
+            draw_line(pos + Vector2(-10, 3), pos + Vector2(0, 12), col, 3)
+        "РЕМОНТ":
+            draw_rect(Rect2(pos.x - 9, pos.y - 5, 18, 10), col, true)
+            draw_rect(Rect2(pos.x - 5, pos.y - 9, 10, 18), col, true)
+        _:
+            draw_circle(pos, 7, col)
+
+func button(pos: Vector2, radius: float, caption: String, enabled: bool = true, cooldown: float = -1.0, amount: int = -1) -> void:
+    var base := Color(0.13, 0.15, 0.18, 0.69) if enabled else Color(0.07, 0.08, 0.10, 0.52)
+    draw_circle(pos + Vector2(0, 2), radius + 2, Color(0.025, 0.027, 0.033, 0.50))
+    draw_circle(pos, radius, base)
+    draw_arc(pos, radius, 0, TAU, 36, Color("a98165") if enabled else Color("56626d"), 2.5)
+    if cooldown > 0.0:
+        var frac := clampf(cooldown / 6.0, 0.0, 1.0)
+        draw_arc(pos, radius - 4, -PI / 2, -PI / 2 + TAU * frac, 32, Color(0.12, 0.2, 0.28, 0.88), 6)
+    var sprite_name := ""
+    match caption:
+        "ОКТАГОН": sprite_name = "attack"
+        "ПРЫЖОК": sprite_name = "jump"
+        "РЫВОК": sprite_name = "dash"
+        "ЩИТ": sprite_name = "shield"
+        "ИМПУЛЬС": sprite_name = "pulse"
+        "МИНА": sprite_name = "mine"
+        "РЕМОНТ": sprite_name = "repair"
+    if sprite_name != "":
+        var art: Texture2D = ui_sprites[sprite_name]
+        draw_texture_rect(art, Rect2(pos - Vector2(radius + 2, radius + 2), Vector2(radius * 2 + 4, radius * 2 + 4)), false, Color(0.88, 0.89, 0.92, 0.83 if enabled else 0.28))
+    else:
+        draw_button_icon(pos + Vector2(0, -8), caption, enabled)
+    var label := "<" if caption == "LEFT" else ">" if caption == "RIGHT" else caption
+    if caption == "ЗЕЛЬЕ": label = "HP"
+    if caption == "ПАРИРОВАТЬ": label = "БЛОК"
+    var size := 10 if label.length() > 5 else 11 if label.length() > 2 else 14
+    var width := ThemeDB.fallback_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+    txt(label, pos + Vector2(-width / 2.0, radius * 0.56), size, Color("dbe8ed") if enabled else Color("73808a"))
+    if amount >= 0:
+        var small := str(amount)
+        var sw := ThemeDB.fallback_font.get_string_size(small, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+        txt(small, pos + Vector2(-sw / 2.0, -radius + 10), 10, Color("7fe7ff") if enabled else Color("6c7a85"))

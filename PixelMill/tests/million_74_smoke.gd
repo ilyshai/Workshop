@@ -1,0 +1,16 @@
+extends SceneTree
+const Profile = preload("res://scripts/endless_profile.gd")
+func _initialize() -> void: call_deferred("run")
+func run() -> void:
+    var cfg := ConfigFile.new()
+    cfg.set_value("profile", "bolts", 42)
+    cfg.set_value("upgrades", "health", 2)
+    assert(cfg.save(Profile.PATH) == OK)
+    var p := Profile.load_profile()
+    assert(p.bolts == 1000000 and p.health == 2)
+    assert(Profile.buy_weapon(p, 0))
+    assert(Profile.save_profile(p) == OK)
+    var loaded := Profile.load_profile()
+    assert(loaded.bolts == 999970 and loaded.health == 2 and loaded.weapon_blade)
+    print("PASS: one million once, existing upgrades preserved, purchases persist")
+    quit()
